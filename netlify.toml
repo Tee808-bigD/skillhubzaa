@@ -8,7 +8,17 @@
   NODE_VERSION = "20"
   NPM_FLAGS = "--legacy-peer-deps"
 
-# SPA Fallback: Direct all browser routes to index.html with 200 OK
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+# API Routes: Serve Express API via Netlify Function when VITE_API_URL is unset
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+
+# SPA Fallback: Direct browser page routes to index.html with 200 OK
 [[redirects]]
   from = "/*"
   to = "/index.html"

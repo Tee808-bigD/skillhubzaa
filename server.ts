@@ -2,16 +2,21 @@ import express from "express";
 import crypto from "crypto";
 import http from "http";
 import path from "path";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
 import { WebSocketServer, WebSocket } from "ws";
 import { AccessToken } from "livekit-server-sdk";
 
-async function startServer() {
+export function createApiApp() {
   const app = express();
-  const PORT = 3000;
 
   app.use(express.json());
+  app.use((req, _res, next) => {
+    if (req.url.startsWith("/.netlify/functions/api")) {
+      const stripped = req.url.slice("/.netlify/functions/api".length);
+      req.url = `/api${stripped.startsWith("/") ? stripped : `/${stripped}`}`;
+    }
+    next();
+  });
 
   // Helper to initialize Gemini SDK safely
   const getAi = () => {
@@ -2969,6 +2974,7 @@ Respond with pure JSON object:
   // ==========================================
   // Real-Time Notifications, Jobs & Applications
   // ==========================================
+  const roomSockets = new Map<string, Set<WebSocket>>();
   const notificationSockets = new Map<string, Set<WebSocket>>();
 
   interface NotificationRecord {
@@ -4669,14 +4675,52 @@ Return ONLY a valid JSON object matching this exact schema:
     });
   });
 
+  return {
+    app,
+    verifyJwt,
+    userProfilesStore,
+    dbLiveSessions,
+    sessionSockets,
+    broadcastSessionEvent,
+    notificationSockets,
+    pushToUserNotificationSockets,
+    getUnreadNotificationCount,
+    dbNotifications,
+    dbChatMessages,
+    dbRooms,
+    roomSockets,
+    createAndPushNotification,
+  };
+}
+
+export async function startServer() {
+  const PORT = Number(process.env.PORT || 3000);
+  const {
+    app,
+    verifyJwt,
+    userProfilesStore,
+    dbLiveSessions,
+    sessionSockets,
+    broadcastSessionEvent,
+    notificationSockets,
+    pushToUserNotificationSockets,
+    getUnreadNotificationCount,
+    dbNotifications,
+    dbChatMessages,
+    dbRooms,
+    roomSockets,
+    createAndPushNotification,
+  } = createApiApp();
+
   // Create HTTP server before Vite middleware so HMR (when enabled) can share port 3000
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
   const notifWss = new WebSocketServer({ noServer: true });
   const sessionWss = new WebSocketServer({ noServer: true });
-  const roomSockets = new Map<string, Set<WebSocket>>();
 
   if (process.env.NODE_ENV !== "production") {
+    const vitePkg = "vite";
+    const { createServer: createViteServer } = await import(vitePkg);
     const hmrDisabled = process.env.DISABLE_HMR === "true";
     const vite = await createViteServer({
       server: {
@@ -4830,7 +4874,7 @@ Return ONLY a valid JSON object matching this exact schema:
         } else if (eventType === "chat_message") {
           const content = String(payload.content || payload.message || "").trim();
           if (!content) return;
-          const msg: LiveSessionMessageRecord = {
+          const msg = {
             id: `lmsg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             session_id: session.id,
             sender_id: authUser.id,
@@ -5108,4 +5152,6 @@ Return ONLY a valid JSON object matching this exact schema:
   });
 }
 
-startServer();
+if (!process.env.NETLIFY && !process.env.AWS_LAMBDA_FUNCTION_NAME && !process.env.LAMBDA_TASK_ROOT && process.env.DISABLE_AUTO_START !== "true") {
+  startServer();
+}
