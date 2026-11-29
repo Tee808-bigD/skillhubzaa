@@ -17,14 +17,16 @@ export const getPosts = async (params?: { category?: string; search?: string }):
   const url = `posts/${queryParams.toString() ? `?${queryParams.toString()}` : ''}`;
   const response = await apiClient.get<PaginatedResponse<PostData> | PostData[]>(url);
 
+  const data = response.data;
+
   // If response is DRF paginated structure
-  if (response.data && 'results' in response.data && Array.isArray(response.data.results)) {
-    return response.data.results;
+  if (data && typeof data === 'object' && !Array.isArray(data) && 'results' in data && Array.isArray(data.results)) {
+    return data.results;
   }
-  
+
   // If plain array
-  if (Array.isArray(response.data)) {
-    return response.data;
+  if (Array.isArray(data)) {
+    return data;
   }
 
   return [];

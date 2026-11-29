@@ -23,6 +23,22 @@ const getBaseUrl = (): string => {
   return '/api/';
 };
 
+export const setCustomApiUrl = (rawUrl: string): string | null => {
+  if (typeof window === 'undefined') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    localStorage.removeItem('skillhub_custom_api_url');
+    return null;
+  }
+  const withApi = trimmed.endsWith('/api') || trimmed.endsWith('/api/')
+    ? trimmed
+    : `${trimmed.replace(/\/+$/, '')}/api/`;
+  const normalized = normalizeBaseUrl(withApi);
+  localStorage.setItem('skillhub_custom_api_url', normalized);
+  apiClient.defaults.baseURL = normalized;
+  return normalized;
+};
+
 export const API_BASE_URL = getBaseUrl();
 export const DJANGO_LOCAL_URL = 'http://127.0.0.1:8000/api/';
 
@@ -248,12 +264,36 @@ apiClient.interceptors.request.use(
   }
 );
 
+const isHtmlPayload = (data: unknown, headers?: Record<string, any>): boolean => {
+  const ct = String(headers?.['content-type'] || headers?.['Content-Type'] || '').toLowerCase();
+  if (ct.includes('text/html') || ct.includes('application/xhtml+xml')) {
+    return true;
+  }
+  if (typeof data === 'string') {
+    const sample = data.trim().slice(0, 200).toLowerCase();
+    return sample.startsWith('<!doctype html') || sample.startsWith('<html') || sample.includes('<head>');
+  }
+  return false;
+};
+
+const buildHtmlFallbackMessage = (): string => {
+  return `Backend API unreachable (received HTML instead of JSON from "${API_BASE_URL}"). Configure VITE_API_URL in your deployment environment variables or connect your live backend URL below.`;
+};
+
 /**
  * Response Interceptor:
- * Silently refreshes expired access token via HttpOnly cookie or stored refresh token on 401.
+ * 1. Rejects HTML SPA-fallback pages cleanly so callers never parse <!doctype html> as JSON.
+ * 2. Silently refreshes expired access token via HttpOnly cookie or stored refresh token on 401.
  */
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (isHtmlPayload(response.data, response.headers as Record<string, any>)) {
+      const htmlErr = new Error(buildHtmlFallbackMessage()) as Error & { isHtmlFallback?: boolean };
+      htmlErr.isHtmlFallback = true;
+      return Promise.reject(htmlErr);
+    }
+    return response;
+  },
   async (error: AxiosError) => {
     const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
@@ -308,26 +348,33 @@ apiClient.interceptors.response.use(
  */
 export const extractDjangoErrorMessage = (err: any): string => {
   if (!err) return 'An unexpected error occurred.';
+  if (err.isHtmlFallback && typeof err.message === 'string') {
+    return err.message;
+  }
+
   const data = err.response?.data;
 
   // Log raw data so developer can inspect it in DevTools Console
-  if (data) {
+  if (data && !isHtmlPayload(data)) {
     console.warn('[Django Error Data]:', data);
   }
 
   if (!data) {
+    if (typeof err.message === 'string' && (err.message.toLowerCase().includes('<!doctype') || err.message.includes("in' operator"))) {
+      return buildHtmlFallbackMessage();
+    }
     if (err.message && err.message.includes('Network Error')) {
-      return 'Network Error: Cannot connect to the backend server. Please verify your Ngrok tunnel is running on port 8000.';
+      return 'Network Error: Cannot connect to the backend server. Please verify your backend server or tunnel is running.';
     }
     return err.message || 'Server is unreachable. Please check your internet connection.';
   }
 
-  // If DRF returned a plain text string or HTML error page
+  // If DRF or static host returned a plain text string or HTML error page
   if (typeof data === 'string') {
-    if (data.includes('<!DOCTYPE html>') || data.includes('<html')) {
-      return `Server Error (${err.response?.status || 500}). Django returned an HTML error. Check Django console logs.`;
+    if (isHtmlPayload(data)) {
+      return buildHtmlFallbackMessage();
     }
-    return data;
+    return data.slice(0, 300);
   }
 
   if (Array.isArray(data)) {

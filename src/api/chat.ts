@@ -6,10 +6,11 @@ import { ChatRoom, ChatMessage, PaginatedResponse, UserSummary } from './types';
  */
 export const getChatRooms = async (): Promise<ChatRoom[]> => {
   const response = await apiClient.get<PaginatedResponse<ChatRoom> | ChatRoom[]>('rooms/');
-  if (response.data && 'results' in response.data && Array.isArray(response.data.results)) {
-    return response.data.results;
+  const data = response.data;
+  if (data && typeof data === 'object' && !Array.isArray(data) && 'results' in data && Array.isArray(data.results)) {
+    return data.results;
   }
-  return Array.isArray(response.data) ? response.data : [];
+  return Array.isArray(data) ? data : [];
 };
 
 /**
@@ -19,10 +20,11 @@ export const getChatRooms = async (): Promise<ChatRoom[]> => {
 export const getConversations = async (): Promise<ChatRoom[]> => {
   try {
     const response = await apiClient.get<PaginatedResponse<ChatRoom> | ChatRoom[]>('conversations/');
-    if (response.data && 'results' in response.data && Array.isArray(response.data.results)) {
-      return response.data.results;
+    const data = response.data;
+    if (data && typeof data === 'object' && !Array.isArray(data) && 'results' in data && Array.isArray(data.results)) {
+      return data.results;
     }
-    return Array.isArray(response.data) ? response.data : [];
+    return Array.isArray(data) ? data : [];
   } catch {
     return getChatRooms();
   }

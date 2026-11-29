@@ -8,7 +8,7 @@ import { TopRatedProfessionals } from './TopRatedProfessionals';
 import { Composer, ComposerSubmitData } from './Composer';
 import { RightWidgets } from './RightWidgets';
 import { getPosts, createPost, toggleLikePost, addComment } from '../api/posts';
-import { extractDjangoErrorMessage } from '../api/client';
+import { extractDjangoErrorMessage, setCustomApiUrl, API_BASE_URL } from '../api/client';
 import { PostData } from '../api/types';
 import { 
   ThumbsUp, 
@@ -149,6 +149,10 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
   const [postsError, setPostsError] = useState<string | null>(null);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [backendUrlInput, setBackendUrlInput] = useState<string>(
+    API_BASE_URL.startsWith('http') ? API_BASE_URL : ''
+  );
+  const [showBackendInput, setShowBackendInput] = useState<boolean>(false);
 
   const fetchPostsFromApi = async () => {
     setIsLoadingPosts(true);
@@ -587,22 +591,57 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
         {/* Feed Load Error Banner */}
         {postsError && (
-          <div className="bg-rose-500/10 border border-rose-500/40 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-rose-200">
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold text-rose-300">Could not load posts from server</p>
-                <p className="text-rose-200/80 mt-0.5">{postsError}</p>
+          <div className="bg-rose-500/10 border border-rose-500/40 rounded-2xl p-4 space-y-3 text-xs text-rose-200">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-rose-300">Could not load posts from server</p>
+                  <p className="text-rose-200/80 mt-0.5 leading-relaxed">{postsError}</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowBackendInput((v) => !v)}
+                  className="px-3 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold cursor-pointer transition-colors"
+                >
+                  Backend URL
+                </button>
+                <button
+                  type="button"
+                  onClick={fetchPostsFromApi}
+                  disabled={isLoadingPosts}
+                  className="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold cursor-pointer transition-colors"
+                >
+                  Retry
+                </button>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={fetchPostsFromApi}
-              disabled={isLoadingPosts}
-              className="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold shrink-0 cursor-pointer transition-colors"
-            >
-              Retry
-            </button>
+            {showBackendInput && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setCustomApiUrl(backendUrlInput);
+                  fetchPostsFromApi();
+                }}
+                className="flex flex-wrap items-center gap-2 pt-2 border-t border-rose-500/20"
+              >
+                <input
+                  type="url"
+                  value={backendUrlInput}
+                  onChange={(e) => setBackendUrlInput(e.target.value)}
+                  placeholder="https://your-backend-host.com/api/"
+                  className="flex-1 min-w-[220px] bg-neutral-900 border border-neutral-700 rounded-xl px-3 py-2 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black cursor-pointer transition-colors"
+                >
+                  Connect & Retry
+                </button>
+              </form>
+            )}
           </div>
         )}
 
