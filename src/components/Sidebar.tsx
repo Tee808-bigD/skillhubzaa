@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { MainView, User } from '../types';
-import { PWAInstallButton } from './PWAInstallButton';
 import { 
   Home, 
   Film, 
@@ -16,8 +15,6 @@ import {
   MapPin, 
   Radio, 
   LogOut, 
-  Pin, 
-  PinOff, 
   Menu, 
   ShieldCheck, 
   FileText, 
@@ -68,12 +65,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isBuyer = resolvedRole === 'buyer' || resolvedRole === 'client' || resolvedRole === 'employer';
   const isCreatorOrPro = resolvedRole === 'creator' || resolvedRole === 'professional' || resolvedRole === 'youth' || resolvedRole === 'mentor';
 
-  // Hover & Pin States
+  // Hover State
   const [isHovered, setIsHovered] = useState(false);
-  const [isPinned, setIsPinned] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
 
-  const isExpanded = isHovered || isPinned;
+  const isExpanded = isHovered;
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Close more menu on click outside
@@ -174,67 +170,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
               )}
             </div>
-
-            {isExpanded && (
-              <div className="flex items-center gap-1.5 animate-fadeIn">
-                <PWAInstallButton />
-                <button
-                  type="button"
-                  onClick={() => setIsPinned(!isPinned)}
-                  className={`p-1.5 rounded-lg transition-colors ${
-                    isPinned 
-                      ? 'text-emerald-400 bg-emerald-500/15' 
-                      : 'text-neutral-500 hover:text-neutral-300 hover:bg-neutral-800'
-                  }`}
-                  title={isPinned ? 'Unpin Sidebar (Hover to expand)' : 'Pin Sidebar Open'}
-                >
-                  {isPinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
-                </button>
-              </div>
-            )}
           </div>
 
-          {/* CTA Area for Logged-Out vs Logged-In Users */}
-          {!isAuthenticated ? (
-            <div className={`space-y-2 ${isExpanded ? 'px-1' : 'flex flex-col items-center'}`}>
-              <button
-                onClick={() => {
-                  onSelectView('search');
-                }}
-                className={`w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs transition-all shadow-md hover:scale-[1.02] active:scale-[0.98] ${
-                  isExpanded ? 'py-2.5 px-3' : 'p-2.5'
-                }`}
-                title="Hire a Pro"
-              >
-                <Briefcase className="w-4 h-4 shrink-0 text-slate-950" />
-                {isExpanded && <span className="whitespace-nowrap">Hire a Pro</span>}
-              </button>
-
-              {isExpanded ? (
-                <button
-                  onClick={() => {
-                    if (onOpenSignUp) onOpenSignUp();
-                    else if (onOpenLogin) onOpenLogin();
-                  }}
-                  className="w-full py-1.5 text-center text-xs font-bold text-neutral-300 hover:text-emerald-400 border border-neutral-800 hover:border-emerald-500/30 rounded-xl bg-neutral-900/60 transition-colors"
-                >
-                  Join as a Pro
-                </button>
-              ) : (
-                <button
-                  onClick={() => {
-                    if (onOpenSignUp) onOpenSignUp();
-                    else if (onOpenLogin) onOpenLogin();
-                  }}
-                  className="p-2 text-neutral-400 hover:text-emerald-400 hover:bg-neutral-800 rounded-xl transition-colors"
-                  title="Join as a Professional"
-                >
-                  <Sparkles className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          ) : (
-            /* Logged In Action: Role-based "Post a Job" or "Create" */
+          {/* CTA Area for Logged-In Users */}
+          {isAuthenticated && (
             <div className={`${isExpanded ? 'px-1' : 'flex justify-center'}`}>
               {isBuyer ? (
                 <button
@@ -266,7 +205,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           )}
 
           {/* Navigation Groups Container */}
-          <nav className="space-y-4 overflow-y-auto max-h-[calc(100vh-320px)] pr-0.5 scrollbar-thin scrollbar-thumb-neutral-800">
+          <nav className="space-y-4 overflow-y-auto max-h-[calc(100vh-360px)] pr-0.5 scrollbar-thin scrollbar-thumb-neutral-800">
             
             {/* GROUP 1: Primary Navigation */}
             <div className="space-y-1">
@@ -375,12 +314,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </>
             )}
 
-            {/* Utilities / PWA install for logged out or collapsed mode */}
-            {!isExpanded && (
-              <div className="pt-2 flex justify-center">
-                <PWAInstallButton />
-              </div>
-            )}
           </nav>
         </div>
 
@@ -470,11 +403,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
               title={`View Profile: ${currentUser.name}`}
             >
               <div className="flex items-center gap-2.5 overflow-hidden">
-                <img
-                  src={currentUser.avatar}
-                  alt={currentUser.name}
-                  className="w-7 h-7 rounded-full object-cover ring-2 ring-emerald-500/30 shrink-0"
-                />
+                {currentUser.avatar ? (
+                  <img
+                    src={currentUser.avatar}
+                    alt={currentUser.name}
+                    className="w-7 h-7 rounded-full object-cover ring-2 ring-emerald-500/30 shrink-0"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-full bg-emerald-600 text-white text-[11px] font-black flex items-center justify-center ring-2 ring-emerald-500/30 shrink-0">
+                    {(currentUser.name || 'U').trim().charAt(0).toUpperCase()}
+                  </div>
+                )}
                 {isExpanded && (
                   <div className="truncate text-left">
                     <p className="font-bold text-xs text-white truncate">{currentUser.name}</p>

@@ -1,5 +1,5 @@
 import apiClient from './client';
-import { ChatRoom, ChatMessage, PaginatedResponse } from './types';
+import { ChatRoom, ChatMessage, PaginatedResponse, UserSummary } from './types';
 
 /**
  * Fetch all chat rooms for the authenticated user (GET /api/rooms/)
@@ -10,6 +10,43 @@ export const getChatRooms = async (): Promise<ChatRoom[]> => {
     return response.data.results;
   }
   return Array.isArray(response.data) ? response.data : [];
+};
+
+/**
+ * Fetch all conversations for the authenticated user (GET /api/conversations/)
+ * Falls back to /api/rooms/ if conversations endpoint is unavailable.
+ */
+export const getConversations = async (): Promise<ChatRoom[]> => {
+  try {
+    const response = await apiClient.get<PaginatedResponse<ChatRoom> | ChatRoom[]>('conversations/');
+    if (response.data && 'results' in response.data && Array.isArray(response.data.results)) {
+      return response.data.results;
+    }
+    return Array.isArray(response.data) ? response.data : [];
+  } catch {
+    return getChatRooms();
+  }
+};
+
+/**
+ * Fetch conversation details and message history (GET /api/conversations/{id}/)
+ */
+export const getConversationDetail = async (
+  conversationId: string
+): Promise<{ room?: ChatRoom; participant?: UserSummary; messages: ChatMessage[] }> => {
+  try {
+    const response = await apiClient.get<{ room?: ChatRoom; participant?: UserSummary; messages: ChatMessage[] }>(
+      `conversations/${conversationId}/`
+    );
+    return {
+      room: response.data?.room,
+      participant: response.data?.participant,
+      messages: Array.isArray(response.data?.messages) ? response.data.messages : [],
+    };
+  } catch {
+    const messages = await getRoomMessages(conversationId);
+    return { messages };
+  }
 };
 
 /**
@@ -41,11 +78,43 @@ export const getRoomMessages = async (roomId: string): Promise<ChatMessage[]> =>
 /**
  * HTTP fallback to send a message to a room if WebSocket is disconnected (POST /api/messages/)
  */
-export const sendChatMessage = async (roomId: string, content: string): Promise<ChatMessage> => {
+export const sendChatMessage = async (
+  roomId: string, 
+  content: string,
+  options?: { message_type?: string; metadata?: any }
+): Promise<ChatMessage> => {
   const response = await apiClient.post<ChatMessage>('messages/', {
     room_id: roomId,
     content,
     text: content,
+    message_type: options?.message_type || 'text',
+    metadata: options?.metadata || {},
   });
   return response.data;
 };
+
+/**
+ * Mark messages in a room as read (POST /api/rooms/{id}/read/)
+ */
+export const markRoomMessagesAsRead = async (roomId: string): Promise<void> => {
+  try {
+    await apiClient.post(`rooms/${roomId}/read/`);
+  } catch (err) {
+    console.warn('Could not mark room as read via HTTP:', err);
+  }
+};
+
+/**
+ * Update marketplace offer status (POST /api/messages/{id}/offer-status/)
+ */
+export const updateOfferStatus = async (
+  messageId: string,
+  status: 'accepted' | 'declined' | 'paid'
+): Promise<void> => {
+  try {
+    await apiClient.post(`messages/${messageId}/offer-status/`, { status });
+  } catch (err) {
+    console.warn('Could not update offer status via HTTP:', err);
+  }
+};
+

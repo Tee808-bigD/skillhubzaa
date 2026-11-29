@@ -4,17 +4,16 @@ import {
   MessageCircle, 
   Share2, 
   Bookmark, 
-  Briefcase, 
   ShieldCheck, 
   Star, 
   MapPin, 
   Volume2, 
   VolumeX, 
   Music,
-  ExternalLink,
   CheckCircle2,
-  UserCheck,
-  Trash2
+  Trash2,
+  Briefcase,
+  UserCheck
 } from 'lucide-react';
 import { Reel, User } from '../types';
 
@@ -284,17 +283,17 @@ export const ReelCard: React.FC<ReelCardProps> = ({
           <span className="truncate max-w-[200px]">{reel.audioTrack}</span>
         </div>
 
-        {/* Prominent CTAs: "Hire Me" (Primary Green) and "View Profile" (Secondary) */}
+        {/* Primary Conversion CTAs */}
         <div className="grid grid-cols-2 gap-2.5 pt-2">
           <button
             type="button"
             onClick={onHireCreator}
-            className="flex items-center justify-center gap-1.5 py-2.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-lg transition-all hover:scale-[1.02] cursor-pointer"
+            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-lg shadow-emerald-500/20 transition-all cursor-pointer"
           >
-            <Briefcase className="w-3.5 h-3.5 stroke-[2.5]" />
+            <Briefcase className="w-4 h-4" />
             <span>Hire Me</span>
             {reel.authorHourlyRate && (
-              <span className="text-[10px] font-extrabold opacity-80 ml-1">
+              <span className="text-[10px] font-extrabold opacity-80">
                 ({reel.authorHourlyRate})
               </span>
             )}
@@ -303,9 +302,9 @@ export const ReelCard: React.FC<ReelCardProps> = ({
           <button
             type="button"
             onClick={onViewProfile}
-            className="flex items-center justify-center gap-1.5 py-2.5 px-4 bg-white/10 hover:bg-white/20 text-white font-bold text-xs rounded-xl border border-white/15 transition-all cursor-pointer backdrop-blur-md"
+            className="flex items-center justify-center gap-1.5 py-2.5 px-3 bg-neutral-900/90 hover:bg-neutral-800 text-white font-bold text-xs rounded-xl border border-neutral-700/80 transition-all cursor-pointer"
           >
-            <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <UserCheck className="w-4 h-4 text-emerald-400" />
             <span>View Profile</span>
           </button>
         </div>

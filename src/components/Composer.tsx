@@ -51,6 +51,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [mediaUrlInput, setMediaUrlInput] = useState('');
   const [showUrlField, setShowUrlField] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -74,6 +75,7 @@ export const Composer: React.FC<ComposerProps> = ({
     e.preventDefault();
     if (!content.trim() && !selectedFile && !mediaUrlInput.trim()) return;
 
+    setSubmitError(null);
     const parsedHashtags = hashtags
       .split(',')
       .map(t => t.trim().replace(/^#/, ''))
@@ -92,19 +94,18 @@ export const Composer: React.FC<ComposerProps> = ({
           preferredRegion: preferredRegion
         } : undefined
       });
-    } catch {
-      // The parent surfaces the API error; keep the draft so it can be retried.
-      return;
-    }
 
-    // Reset Form only after a successful publish
-    setContent('');
-    setHashtags('');
-    setBudget('');
-    setDeadline('');
-    handleClearFile();
-    setMediaUrlInput('');
-    setShowUrlField(false);
+      // Reset Form only on API success
+      setContent('');
+      setHashtags('');
+      setBudget('');
+      setDeadline('');
+      handleClearFile();
+      setMediaUrlInput('');
+      setShowUrlField(false);
+    } catch (err: any) {
+      setSubmitError(err?.response?.data?.detail || err?.message || 'Failed to publish post. Draft preserved — please retry.');
+    }
   };
 
   return (
@@ -262,6 +263,19 @@ export const Composer: React.FC<ComposerProps> = ({
               className="p-2 text-slate-400 hover:text-white"
             >
               <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {submitError && (
+          <div className="bg-rose-500/10 border border-rose-500/40 rounded-xl px-3 py-2 text-xs text-rose-300 flex items-center justify-between gap-2">
+            <span>{submitError}</span>
+            <button
+              type="button"
+              onClick={() => setSubmitError(null)}
+              className="text-rose-300 hover:text-white cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}

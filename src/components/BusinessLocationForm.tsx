@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { User } from '../types';
+import apiClient from '../api/client';
 import { 
   MapPin, 
   ShieldCheck, 
@@ -143,16 +144,12 @@ export const BusinessLocationForm: React.FC<BusinessLocationFormProps> = ({
 
     try {
       // Send to server if available
-      await fetch('/api/users/business-location/', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          business_name: businessName.trim(),
-          business_address: businessAddress.trim(),
-          business_latitude: lat,
-          business_longitude: lng,
-          show_on_map: showOnMap
-        })
+      await apiClient.put('users/business-location/', {
+        business_name: businessName.trim(),
+        business_address: businessAddress.trim(),
+        business_latitude: lat,
+        business_longitude: lng,
+        show_on_map: showOnMap
       }).catch(() => null);
 
       onUpdateUser(updatedUser);

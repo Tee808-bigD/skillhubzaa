@@ -19,12 +19,10 @@ import {
   ExternalCourse
 } from './types';
 import { 
-  currentUser as defaultUser, 
   initialCourses, 
   initialLearnerships, 
   initialYouthServices, 
   initialMentors, 
-  initialNotifications,
   initialLearningResources,
   initialSocialPosts,
   initialStories,
@@ -40,6 +38,7 @@ import { FeedView } from './components/FeedView';
 import { ReelsView } from './components/ReelsView';
 import { MessagesView } from './components/MessagesView';
 import { CreatePostModal } from './components/CreatePostModal';
+import { PostJobModal } from './components/PostJobModal';
 import { EventMapView } from './components/EventMapView';
 import { LiveAudioSpacesView } from './components/LiveAudioSpacesView';
 import { EscrowPaymentModal } from './components/EscrowPaymentModal';
@@ -70,10 +69,18 @@ import { SignUp } from './components/SignUp';
 import { DMCAForm } from './components/DMCAForm';
 import { CookieConsent } from './components/CookieConsent';
 import { LegalModal } from './components/LegalModal';
-import { AuthProvider } from './contexts/AuthContext';
-import { isUserLoggedIn, clearTokens } from './api/client';
-import { logout as apiLogout } from './api/auth';
+import { AuthProvider, useAuth } from './contexts/AuthContext';
+import { apiClient, isUserLoggedIn, clearTokens } from './api/client';
+import { logout as apiLogout, mapUserSummaryToUser } from './api/auth';
 import { UserSummary } from './api/types';
+import {
+  fetchNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+  deleteNotification,
+  submitJobApplication,
+} from './api/notifications';
+import { useNotificationSocket } from './hooks/useNotificationSocket';
 
 import { 
   GraduationCap, 
@@ -148,7 +155,44 @@ const normalizeStoriesList = (list: Story[], userName: string, userAvatar: strin
   return result;
 };
 
+const EMPTY_USER: User = {
+  id: 'guest',
+  username: '',
+  name: 'Guest User',
+  handle: '',
+  email: '',
+  avatar: '',
+  bio: '',
+  location: '',
+  country: '',
+  province: 'Gauteng',
+  verified: false,
+  setaVerified: false,
+  rating: 0,
+  reviewsCount: 0,
+  isTopRated: false,
+  primarySkill: '',
+  title: '',
+  hourlyRate: '',
+  jobsCompleted: 0,
+  yearsOfExperience: '',
+  responseTime: '',
+  availability: 'Available Now',
+  role: 'youth',
+  skills: [],
+  educationLevel: '',
+  badge: '',
+  enrolledCourseIds: [],
+  savedExternalCourseIds: [],
+  savedLearnershipIds: [],
+  savedServiceIds: [],
+  savedResourceIds: [],
+  certificatesCount: 0
+};
+
 function AppContent() {
+  const { user: authUser, isAuthenticated: authIsAuthenticated } = useAuth();
+
   // Navigation State (default to social media feed or search based on URL)
   const [currentView, setCurrentView] = useState<MainView>(() => {
     if (typeof window !== 'undefined') {
@@ -167,6 +211,24 @@ function AppContent() {
   const [viewedProfileUser, setViewedProfileUser] = useState<User | null>(null);
   const [selectedProvince, setSelectedProvince] = useState<SouthAfricanProvince>('All South Africa');
 
+  // Persistence State
+  const [user, setUser] = useState<User>(() => {
+    if (typeof window === 'undefined' || !isUserLoggedIn()) return EMPTY_USER;
+    const saved = sessionStorage.getItem('skillhub_user') || localStorage.getItem('skillhub_user');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          if ('full_name' in parsed || 'hourly_rate' in parsed || 'jobs_completed' in parsed) {
+            return mapUserSummaryToUser(parsed as UserSummary);
+          }
+          return { ...EMPTY_USER, ...parsed };
+        }
+      } catch (e) { console.error(e); }
+    }
+    return EMPTY_USER;
+  });
+
   const handleOpenUserProfile = (targetUser?: Partial<User> | null) => {
     if (!targetUser || targetUser.id === user.id || targetUser.name === user.name) {
       setViewedProfileUser(null);
@@ -175,33 +237,33 @@ function AppContent() {
         id: targetUser.id || `user_${Date.now()}`,
         name: targetUser.name || 'SkillHub Member',
         handle: targetUser.handle || `@${(targetUser.name || 'member').toLowerCase().replace(/\s+/g, '_')}`,
-        avatar: targetUser.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-        bio: targetUser.bio || 'Active professional developing trade and digital skills with global clients.',
-        location: targetUser.location || 'South Africa',
-        country: targetUser.country,
+        avatar: targetUser.avatar || '',
+        bio: targetUser.bio || '',
+        location: targetUser.location || '',
+        country: targetUser.country || '',
         city: targetUser.city,
         province: targetUser.province || 'Gauteng',
-        verified: targetUser.verified ?? true,
-        setaVerified: targetUser.setaVerified ?? true,
-        rating: targetUser.rating ?? 4.95,
-        reviewsCount: targetUser.reviewsCount ?? 38,
-        isTopRated: targetUser.isTopRated ?? true,
-        primarySkill: targetUser.primarySkill || targetUser.title || 'Professional Services',
-        title: targetUser.title || targetUser.primarySkill || 'Professional Specialist',
-        hourlyRate: targetUser.hourlyRate || '$75/hr',
-        jobsCompleted: targetUser.jobsCompleted || 28,
-        yearsOfExperience: targetUser.yearsOfExperience || '5+ years',
-        responseTime: targetUser.responseTime || '< 1 hour',
+        verified: Boolean(targetUser.verified ?? false),
+        setaVerified: Boolean(targetUser.setaVerified ?? false),
+        rating: typeof targetUser.rating === 'number' ? targetUser.rating : 0,
+        reviewsCount: typeof targetUser.reviewsCount === 'number' ? targetUser.reviewsCount : 0,
+        isTopRated: Boolean(targetUser.isTopRated ?? false),
+        primarySkill: targetUser.primarySkill || targetUser.title || '',
+        title: targetUser.title || '',
+        hourlyRate: targetUser.hourlyRate || '',
+        jobsCompleted: typeof targetUser.jobsCompleted === 'number' ? targetUser.jobsCompleted : 0,
+        yearsOfExperience: targetUser.yearsOfExperience || '',
+        responseTime: targetUser.responseTime || '',
         availability: targetUser.availability || 'Available Now',
         role: targetUser.role || 'youth',
-        skills: targetUser.skills && targetUser.skills.length > 0 ? targetUser.skills : ['Trades & Skills', 'Engineering', 'UI/UX Design'],
-        educationLevel: targetUser.educationLevel || 'Matric / Diploma',
+        skills: Array.isArray(targetUser.skills) ? targetUser.skills : [],
+        educationLevel: targetUser.educationLevel || '',
         enrolledCourseIds: [],
         savedLearnershipIds: [],
         savedServiceIds: [],
         savedResourceIds: [],
-        certificatesCount: 3,
-        badge: targetUser.badge || 'Verified Pro'
+        certificatesCount: typeof targetUser.certificatesCount === 'number' ? targetUser.certificatesCount : 0,
+        badge: targetUser.badge || ''
       };
       setViewedProfileUser(fullUser);
     }
@@ -209,15 +271,6 @@ function AppContent() {
   };
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
-
-  // Persistence State
-  const [user, setUser] = useState<User>(() => {
-    const saved = localStorage.getItem('skillhub_user');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return defaultUser;
-  });
 
   const [socialPosts, setSocialPosts] = useState<SocialPost[]>(() => {
     const saved = localStorage.getItem('skillhub_posts');
@@ -233,11 +286,11 @@ function AppContent() {
       try {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return normalizeStoriesList(parsed, defaultUser.name, defaultUser.avatar);
+          return normalizeStoriesList(parsed, user.name, user.avatar);
         }
       } catch (e) { console.error(e); }
     }
-    return normalizeStoriesList(initialStories, defaultUser.name, defaultUser.avatar);
+    return normalizeStoriesList(initialStories, user.name, user.avatar);
   });
 
   const [reels, setReels] = useState<Reel[]>(() => {
@@ -334,13 +387,8 @@ function AppContent() {
     return initialLearningResources;
   });
 
-  const [notifications, setNotifications] = useState<Notification[]>(() => {
-    const saved = localStorage.getItem('skillhub_notifications');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) { console.error(e); }
-    }
-    return initialNotifications;
-  });
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [liveNotificationToast, setLiveNotificationToast] = useState<Notification | null>(null);
 
   const [savedPostIds, setSavedPostIds] = useState<string[]>(() => {
     const saved = localStorage.getItem('skillhub_saved_post_ids');
@@ -361,22 +409,96 @@ function AppContent() {
   const [bookMentorModal, setBookMentorModal] = useState<Mentor | null>(null);
   const [isAddResourceOpen, setIsAddResourceOpen] = useState<boolean>(false);
   const [isCreatePostModalOpen, setIsCreatePostModalOpen] = useState<boolean>(false);
+  const [isPostJobModalOpen, setIsPostJobModalOpen] = useState<boolean>(false);
+  const [postJobTargetPro, setPostJobTargetPro] = useState<{ id: string; name: string; title?: string } | null>(null);
+  const [jobsRefreshTick, setJobsRefreshTick] = useState<number>(0);
   const [escrowServiceModal, setEscrowServiceModal] = useState<YouthService | null>(null);
   const [selectedEventModal, setSelectedEventModal] = useState<CommunityEvent | null>(null);
   const [activeChatParticipantName, setActiveChatParticipantName] = useState<string>('');
   const [isDjangoBackendOpen, setIsDjangoBackendOpen] = useState<boolean>(false);
 
   // Authentication & SimpleJWT Session State
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => isUserLoggedIn());
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => isUserLoggedIn() || authIsAuthenticated);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState<boolean>(false);
   const [isSignUpModalOpen, setIsSignUpModalOpen] = useState<boolean>(false);
   const [isDMCAOpen, setIsDMCAOpen] = useState<boolean>(false);
   const [activeLegalModal, setActiveLegalModal] = useState<'terms' | 'privacy' | 'community-guidelines' | null>(null);
 
   useEffect(() => {
+    setIsAuthenticated(authIsAuthenticated || isUserLoggedIn());
+  }, [authIsAuthenticated]);
+
+  useEffect(() => {
+    if (authUser) {
+      setUser(prev => {
+        const sameUser = String(prev.id) === String(authUser.id);
+        return mapUserSummaryToUser(authUser, sameUser ? prev : undefined);
+      });
+    } else if (!authIsAuthenticated && !isUserLoggedIn()) {
+      setUser(EMPTY_USER);
+    }
+  }, [authUser, authIsAuthenticated]);
+
+  const syncNotificationsFromServer = React.useCallback(async () => {
+    if (!isUserLoggedIn()) {
+      setNotifications([]);
+      return;
+    }
+    try {
+      const { notifications: serverList } = await fetchNotifications();
+      setNotifications(serverList);
+    } catch (err) {
+      console.warn('Unable to sync notifications:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      syncNotificationsFromServer();
+    } else {
+      setNotifications([]);
+      setLiveNotificationToast(null);
+    }
+  }, [isAuthenticated, authUser?.id, syncNotificationsFromServer]);
+
+  useNotificationSocket({
+    enabled: isAuthenticated,
+    onSyncRequired: syncNotificationsFromServer,
+    onNotificationReceived: (incoming) => {
+      setNotifications(prev => {
+        if (prev.some(n => n.id === incoming.id)) {
+          return prev;
+        }
+        return [incoming, ...prev];
+      });
+      setLiveNotificationToast(incoming);
+    },
+    onReadSync: (notificationId, markAll) => {
+      setNotifications(prev =>
+        prev.map(n => {
+          if (markAll || (notificationId && n.id === notificationId)) {
+            return { ...n, read: true };
+          }
+          return n;
+        })
+      );
+    },
+  });
+
+  useEffect(() => {
+    if (!liveNotificationToast) return;
+    const timer = setTimeout(() => {
+      setLiveNotificationToast(null);
+    }, 5500);
+    return () => clearTimeout(timer);
+  }, [liveNotificationToast]);
+
+  useEffect(() => {
     const handleAuthLogout = () => {
       setIsAuthenticated(false);
-      setUser(defaultUser);
+      setUser(EMPTY_USER);
+      setNotifications([]);
+      setLiveNotificationToast(null);
     };
     window.addEventListener('auth:logout', handleAuthLogout);
     return () => window.removeEventListener('auth:logout', handleAuthLogout);
@@ -387,31 +509,7 @@ function AppContent() {
     setIsLoginModalOpen(false);
     setIsSignUpModalOpen(false);
     if (userSummary) {
-      const updatedUser: User = {
-        id: userSummary.id || `usr_${userSummary.username?.toLowerCase() || Date.now()}`,
-        name: userSummary.full_name || userSummary.username || 'SkillHub Member',
-        handle: userSummary.username ? `@${userSummary.username}` : '@member',
-        avatar: userSummary.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
-        bio: userSummary.bio || (userSummary.role === 'mentor' ? 'Certified Mentor & Career Advisor on SkillHub.' : userSummary.role === 'employer' ? 'Accredited Employer & Talent Partner.' : 'Active professional developing trade and digital skills.'),
-        location: userSummary.location || 'South Africa',
-        province: (userSummary.province as any) || 'Gauteng',
-        verified: true,
-        setaVerified: userSummary.seta_verified ?? true,
-        role: (userSummary.role as any) || 'youth',
-        skills: userSummary.skills && userSummary.skills.length > 0 ? userSummary.skills : (userSummary.role === 'mentor' ? ['Leadership', 'Mentorship', 'Career Guidance'] : ['Trades & Skills', 'Youth Development']),
-        educationLevel: 'Matric / Diploma',
-        enrolledCourseIds: [],
-        savedLearnershipIds: [],
-        savedServiceIds: [],
-        savedResourceIds: [],
-        certificatesCount: userSummary.role === 'mentor' ? 4 : 2,
-        badge: userSummary.badge || (userSummary.role === 'mentor' ? 'Verified Mentor' : userSummary.role === 'employer' ? 'Accredited Employer' : 'Verified Youth Member')
-      };
-      setUser(updatedUser);
-      localStorage.setItem('skillhub_user', JSON.stringify(updatedUser));
-      setViewedProfileUser(null);
-      // Auto-navigate to Profile view so user can view all their information immediately
-      setCurrentView('profile');
+      setUser(mapUserSummaryToUser(userSummary));
     }
   };
 
@@ -423,7 +521,9 @@ function AppContent() {
     }
     clearTokens();
     setIsAuthenticated(false);
-    setUser(defaultUser);
+    setUser(EMPTY_USER);
+    setNotifications([]);
+    setLiveNotificationToast(null);
   };
 
   // Auto-filtering of concluded events
@@ -519,9 +619,18 @@ function AppContent() {
     }
   };
 
-  // Persist local state changes
+  // Persist client-only preferences without clobbering AuthContext's UserSummary in skillhub_user
   useEffect(() => {
-    safeSetLocalStorageItem('skillhub_user', user);
+    if (user && user.id && user.id !== 'guest') {
+      safeSetLocalStorageItem(`skillhub_user_prefs_${user.id}`, {
+        enrolledCourseIds: user.enrolledCourseIds,
+        savedExternalCourseIds: user.savedExternalCourseIds,
+        savedLearnershipIds: user.savedLearnershipIds,
+        savedServiceIds: user.savedServiceIds,
+        savedResourceIds: user.savedResourceIds,
+        certificatesCount: user.certificatesCount,
+      });
+    }
   }, [user]);
 
   useEffect(() => {
@@ -906,23 +1015,55 @@ function AppContent() {
     setResources(prev => [newResource, ...prev]);
   };
 
-  const handleSubmitLearnershipApp = (learnershipId: string) => {
-    const notif: Notification = {
-      id: `notif_${Date.now()}`,
-      type: 'learnership',
-      title: 'Learnership Application Submitted',
-      message: 'Your CV & Matric certificate have been transmitted to the SETA employer desk.',
-      timestamp: 'Just now',
-      read: false
-    };
-    setNotifications(prev => [notif, ...prev]);
-    alert('Application submitted successfully to SETA Employer Desk!');
+  const handleSubmitLearnershipApp = async (learnershipId: string) => {
+    const matched = learnerships.find(l => l.id === learnershipId);
+    const titleLabel = matched ? `${matched.title} (${matched.company})` : 'SETA Learnership';
+
+    if (isAuthenticated) {
+      try {
+        await submitJobApplication({
+          opportunity_id: learnershipId,
+          opportunity_title: titleLabel,
+          cover_note: `Applied via SkillHub ZA for ${titleLabel}`,
+        });
+        await syncNotificationsFromServer();
+      } catch (err) {
+        console.warn('Learnership application API notice:', err);
+      }
+    } else {
+      const notif: Notification = {
+        id: `notif_${Date.now()}`,
+        type: 'learnership',
+        title: 'Learnership Application Submitted',
+        message: 'Your CV & Matric certificate have been transmitted to the SETA employer desk.',
+        timestamp: 'Just now',
+        read: false,
+        actionUrl: 'learnerships',
+      };
+      setNotifications(prev => [notif, ...prev]);
+    }
     setApplyLearnershipModal(null);
   };
 
   const handleCreateService = (newService: YouthService) => {
     setServices(prev => [newService, ...prev]);
     setIsCreateServiceOpen(false);
+    if (isUserLoggedIn()) {
+      apiClient
+        .post('/services/', {
+          title: newService.title,
+          description: newService.description,
+          price: newService.priceZar,
+          price_unit: newService.priceUnit,
+          category: newService.category,
+          phone: newService.phone,
+          deliverables: newService.deliverables,
+          location_name: newService.locationName || newService.providerLocation,
+          latitude: newService.latitude,
+          longitude: newService.longitude,
+        })
+        .catch(() => {});
+    }
   };
 
   const handleContactWhatsApp = (service: YouthService) => {
@@ -930,12 +1071,54 @@ function AppContent() {
   };
 
   const handleConfirmMentorBooking = (mentorId: string, slot: string) => {
-    alert(`Mentor session confirmed for ${slot}! Details sent to your email & notifications.`);
+    const matchedMentor = mentors.find(m => m.id === mentorId);
+    const notif: Notification = {
+      id: `notif_${Date.now()}`,
+      type: 'mentor',
+      title: 'Mentor Session Confirmed',
+      message: `Your session with ${matchedMentor?.name || 'your mentor'} is booked for ${slot}.`,
+      timestamp: 'Just now',
+      read: false,
+      actionUrl: 'mentors',
+    };
+    setNotifications(prev => [notif, ...prev]);
+    setLiveNotificationToast(notif);
     setBookMentorModal(null);
   };
 
-  const handleMarkAllNotificationsRead = () => {
+  const handleMarkNotificationRead = async (notificationId: string) => {
+    setNotifications(prev =>
+      prev.map(n => (n.id === notificationId ? { ...n, read: true } : n))
+    );
+    if (isAuthenticated) {
+      try {
+        await markNotificationRead(notificationId);
+      } catch (err) {
+        console.warn('Failed to mark notification read:', err);
+      }
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    if (isAuthenticated) {
+      try {
+        await markAllNotificationsRead();
+      } catch (err) {
+        console.warn('Failed to mark all notifications read:', err);
+      }
+    }
+  };
+
+  const handleDeleteNotification = async (notificationId: string) => {
+    setNotifications(prev => prev.filter(n => n.id !== notificationId));
+    if (isAuthenticated) {
+      try {
+        await deleteNotification(notificationId);
+      } catch (err) {
+        console.warn('Failed to delete notification:', err);
+      }
+    }
   };
 
   // Filtered views
@@ -976,6 +1159,10 @@ function AppContent() {
   }, [services, searchQuery, selectedProvince]);
 
   const unreadNotifCount = notifications.filter(n => !n.read).length;
+  const unreadMessagesCount = useMemo(
+    () => chatConversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0),
+    [chatConversations]
+  );
 
   return (
     <div className="min-h-screen bg-[#121212] text-slate-100 flex">
@@ -989,13 +1176,16 @@ function AppContent() {
         }}
         currentUser={user}
         userRole={user.role}
-        unreadMessagesCount={1}
+        unreadMessagesCount={unreadMessagesCount}
         unreadNotifsCount={unreadNotifCount}
         onOpenCreate={() => setIsCreatePostModalOpen(true)}
         isAuthenticated={isAuthenticated}
         onOpenLogin={() => setIsLoginModalOpen(true)}
         onOpenSignUp={() => setIsSignUpModalOpen(true)}
-        onPostJob={() => setIsCreatePostModalOpen(true)}
+        onPostJob={() => {
+          setPostJobTargetPro(null);
+          setIsPostJobModalOpen(true);
+        }}
         onLogout={handleLogout}
         onOpenLegalDoc={(type) => setActiveLegalModal(type)}
       />
@@ -1026,6 +1216,13 @@ function AppContent() {
               onSelectEvent={setSelectedEventModal}
               onOpenProfile={handleOpenUserProfile}
               onOpenDjangoBackend={() => setIsDjangoBackendOpen(true)}
+              isAuthenticated={isAuthenticated}
+              onOpenLogin={() => setIsLoginModalOpen(true)}
+              onOpenSignUp={() => setIsSignUpModalOpen(true)}
+              onPostJob={(target) => {
+                setPostJobTargetPro(target || null);
+                setIsPostJobModalOpen(true);
+              }}
             />
           )}
 
@@ -1094,6 +1291,11 @@ function AppContent() {
             <EventMapView
               events={activeEvents}
               services={services}
+              currentUser={isAuthenticated ? user : undefined}
+              onUpdateUser={(updatedUser) => setUser(updatedUser)}
+              onSelectEvent={setSelectedEventModal}
+              onSelectService={(svc) => setEscrowServiceModal(svc)}
+              onOpenProfile={(username) => handleOpenUserProfile({ name: username, username })}
             />
           )}
 
@@ -1102,6 +1304,8 @@ function AppContent() {
             <LiveAudioSpacesView
               currentUser={user}
               mentors={mentors}
+              isAuthenticated={isAuthenticated}
+              onRequireLogin={() => setIsLoginModalOpen(true)}
               onOpenProfile={handleOpenUserProfile}
               onBookService={(serviceId) => {
                 const svc = services.find(s => s.id === serviceId);
@@ -1122,6 +1326,15 @@ function AppContent() {
               onSendMessage={handleSendMessage}
               activeChatParticipantName={activeChatParticipantName}
               onOpenProfile={handleOpenUserProfile}
+              services={services}
+              onBookService={(serviceId) => {
+                const svc = services.find(s => s.id === serviceId);
+                if (svc) {
+                  setEscrowServiceModal(svc);
+                } else {
+                  setCurrentView('services');
+                }
+              }}
             />
           )}
 
@@ -1242,6 +1455,8 @@ function AppContent() {
           {currentView === 'ai_advisor' && (
             <AICareerAdvisor
               currentUser={user}
+              isAuthenticated={isAuthenticated}
+              onRequireLogin={() => setIsLoginModalOpen(true)}
               onNavigateView={setCurrentView}
             />
           )}
@@ -1272,8 +1487,12 @@ function AppContent() {
           {currentView === 'notifications' && (
             <NotificationsView
               notifications={notifications}
+              onMarkAsRead={handleMarkNotificationRead}
               onMarkAllAsRead={handleMarkAllNotificationsRead}
+              onDeleteNotification={handleDeleteNotification}
               onNavigateView={setCurrentView}
+              isAuthenticated={isAuthenticated}
+              onOpenLogin={() => setIsLoginModalOpen(true)}
             />
           )}
 
@@ -1281,14 +1500,49 @@ function AppContent() {
           {currentView === 'jobs_orders' && (
             <MyJobsOrdersView
               currentUser={user}
+              isAuthenticated={isAuthenticated}
+              refreshTrigger={jobsRefreshTick}
               onOpenChat={handleOpenDirectChat}
               onNavigateView={setCurrentView}
-              onPostJob={() => setIsCreatePostModalOpen(true)}
+              onPostJob={() => {
+                setPostJobTargetPro(null);
+                setIsPostJobModalOpen(true);
+              }}
+              onRequireLogin={() => setIsLoginModalOpen(true)}
             />
           )}
 
         </main>
       </div>
+
+      {/* Real-Time Notification Toast */}
+      {liveNotificationToast && (
+        <div
+          onClick={() => {
+            handleMarkNotificationRead(liveNotificationToast.id);
+            setCurrentView((liveNotificationToast.actionUrl as MainView) || 'notifications');
+            setLiveNotificationToast(null);
+          }}
+          className="fixed bottom-5 right-5 z-50 max-w-sm bg-[#1b1b1b] border border-emerald-500/40 rounded-2xl p-4 shadow-2xl shadow-black/70 cursor-pointer flex items-start gap-3 animate-in fade-in slide-in-from-bottom-4 duration-200"
+        >
+          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 mt-1.5 shrink-0" />
+          <div className="flex-1 min-w-0 text-xs space-y-0.5">
+            <p className="font-extrabold text-white truncate">{liveNotificationToast.title}</p>
+            <p className="text-neutral-300 line-clamp-2">{liveNotificationToast.message}</p>
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setLiveNotificationToast(null);
+            }}
+            className="text-neutral-400 hover:text-white text-xs font-bold px-1"
+            aria-label="Close notification"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Modals */}
       {isCreatePostModalOpen && (
@@ -1298,6 +1552,23 @@ function AppContent() {
           onAddPost={handleAddSocialPost}
           onAddStory={handleAddStory}
           onAddEvent={handleAddEvent}
+        />
+      )}
+
+      {isPostJobModalOpen && (
+        <PostJobModal
+          currentUser={user}
+          isAuthenticated={isAuthenticated}
+          targetPro={postJobTargetPro}
+          onRequireLogin={() => setIsLoginModalOpen(true)}
+          onClose={() => {
+            setIsPostJobModalOpen(false);
+            setPostJobTargetPro(null);
+          }}
+          onJobCreated={() => {
+            setJobsRefreshTick(t => t + 1);
+            setCurrentView('jobs_orders');
+          }}
         />
       )}
 

@@ -1,10 +1,10 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import { SocialPost, Story, CommunityEvent, User } from '../types';
-import { X, Image, Video, Calendar, Sparkles, Send, Upload } from 'lucide-react';
+import { X } from 'lucide-react';
 import { AICaptionGenerator } from './AICaptionGenerator';
 import { FileUploadWithScan } from './FileUploadWithScan';
+import { FileUpload } from './FileUpload';
 import { createPost } from '../api/posts';
-import { extractDjangoErrorMessage } from '../api/client';
 
 interface CreatePostModalProps {
   currentUser: User;
@@ -26,12 +26,12 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   // Post form
   const [postText, setPostText] = useState('');
   const [postMediaUrl, setPostMediaUrl] = useState('');
+  const [uploadedMediaUrl, setUploadedMediaUrl] = useState('');
+  const [uploadedMediaType, setUploadedMediaType] = useState<'image' | 'video' | null>(null);
+  const [isUploadingPostMedia, setIsUploadingPostMedia] = useState(false);
   const [postHashtags, setPostHashtags] = useState('');
-  const [postFile, setPostFile] = useState<File | null>(null);
-  const [postFilePreview, setPostFilePreview] = useState<string | null>(null);
-  const [postError, setPostError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const modalFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isSubmittingPost, setIsSubmittingPost] = useState(false);
+  const [submitPostError, setSubmitPostError] = useState<string | null>(null);
 
   // Story form
   const [storyMediaUrl, setStoryMediaUrl] = useState('');
@@ -43,94 +43,61 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
   const [eventLocation, setEventLocation] = useState('Soweto Community Centre');
   const [eventDesc, setEventDesc] = useState('');
 
-  const handleModalFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (postFilePreview) {
-      URL.revokeObjectURL(postFilePreview);
-    }
-    setPostFile(file);
-    setPostFilePreview(URL.createObjectURL(file));
-    setPostMediaUrl('');
-  };
-
-  const handleClearModalFile = () => {
-    if (postFilePreview) {
-      URL.revokeObjectURL(postFilePreview);
-    }
-    setPostFile(null);
-    setPostFilePreview(null);
-    if (modalFileInputRef.current) {
-      modalFileInputRef.current.value = '';
-    }
-  };
-
   const handleSubmitPost = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!postText.trim() && !postMediaUrl.trim() && !postFile) return;
+    if (isUploadingPostMedia) return;
+
+    const finalMediaUrl = (uploadedMediaUrl || postMediaUrl).trim();
+    if (!postText.trim() && !finalMediaUrl) return;
 
     const hashtags = postHashtags
       .split(',')
       .map(h => h.trim().replace(/^#/, ''))
       .filter(Boolean);
 
-    const isVideo = postFile
-      ? postFile.type.startsWith('video/')
-      : (postMediaUrl.startsWith('data:video') || /\.(mp4|webm|mov)($|\?)/i.test(postMediaUrl));
+    const isVideo = uploadedMediaType
+      ? uploadedMediaType === 'video'
+      : /\.(mp4|webm|mov|mkv|avi)($|\?)/i.test(finalMediaUrl);
 
-    const mediaDisplay = postFilePreview || postMediaUrl || undefined;
+    setIsSubmittingPost(true);
+    setSubmitPostError(null);
 
-    const newPost: SocialPost = {
-      id: `post_${Date.now()}`,
-      authorId: currentUser.id,
-      authorName: currentUser.name,
-      authorHandle: currentUser.handle,
-      authorAvatar: currentUser.avatar,
-      authorLocation: currentUser.location,
-      createdAt: 'Just now',
-      content: postText.trim() || 'Shared a media update with the SkillHub community.',
-      hashtags: hashtags.length > 0 ? hashtags : ['SkillHub', 'Community'],
-      mediaType: isVideo ? 'video' : (mediaDisplay ? 'image' : undefined),
-      mediaUrl: mediaDisplay,
-      likesCount: 1,
-      commentsCount: 0,
-      sharesCount: 0,
-      isLiked: true
-    };
-
-    setIsSubmitting(true);
-    setPostError(null);
-
-    // Persist to Django first; only show the post once the API confirms it.
     try {
-      if (postFile) {
-        const formData = new FormData();
-        formData.append('content', postText.trim() || 'Shared a media update with SkillHub.');
-        formData.append('category', 'Community');
-        if (hashtags.length > 0) formData.append('hashtags', JSON.stringify(hashtags));
-        if (isVideo) {
-          formData.append('video_file', postFile);
-        } else {
-          formData.append('media_file', postFile);
-        }
-        await createPost(formData);
-      } else {
-        await createPost({
-          content: postText.trim(),
-          media_type: isVideo ? 'video' : (postMediaUrl ? 'image' : 'text'),
-          media_url: isVideo ? undefined : (postMediaUrl || undefined),
-          video_url: isVideo ? postMediaUrl : undefined,
-          category: 'Community',
-          hashtags: hashtags.length > 0 ? hashtags : ['SkillHubZA']
-        });
-      }
+      const created = await createPost({
+        content: postText.trim() || 'Shared a media update with SkillHub.',
+        media_type: finalMediaUrl ? (isVideo ? 'video' : 'image') : 'text',
+        media_url: finalMediaUrl && !isVideo ? finalMediaUrl : undefined,
+        video_url: finalMediaUrl && isVideo ? finalMediaUrl : undefined,
+        category: 'Community',
+        hashtags: hashtags.length > 0 ? hashtags : ['SkillHubZA']
+      });
+
+      const mediaDisplay = created.media_url || created.video_url || finalMediaUrl || undefined;
+
+      const newPost: SocialPost = {
+        id: created.id || `post_${Date.now()}`,
+        authorId: created.author?.id || currentUser.id,
+        authorName: created.author?.full_name || currentUser.name,
+        authorHandle: created.author?.username ? `@${created.author.username}` : currentUser.handle,
+        authorAvatar: created.author?.avatar || currentUser.avatar,
+        authorLocation: created.author?.location || currentUser.location,
+        createdAt: 'Just now',
+        content: created.content || postText.trim() || 'Shared a media update with the SkillHub community.',
+        hashtags: created.hashtags || (hashtags.length > 0 ? hashtags : ['SkillHub', 'Community']),
+        mediaType: finalMediaUrl ? (isVideo ? 'video' : 'image') : undefined,
+        mediaUrl: mediaDisplay,
+        likesCount: created.likes_count || 0,
+        commentsCount: created.comments_count || 0,
+        sharesCount: 0,
+        isLiked: !!created.is_liked
+      };
+
       onAddPost(newPost);
       onClose();
     } catch (err: any) {
-      console.error('Failed to publish post:', err);
-      setPostError(extractDjangoErrorMessage(err));
+      setSubmitPostError(err?.response?.data?.detail || err?.message || 'Failed to publish post. Please try again.');
     } finally {
-      setIsSubmitting(false);
+      setIsSubmittingPost(false);
     }
   };
 
@@ -240,64 +207,45 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
               </div>
 
               <div>
-                <label className="text-xs font-bold text-neutral-400 block mb-1">Upload Photo / Video File</label>
-                <input
-                  type="file"
-                  ref={modalFileInputRef}
-                  onChange={handleModalFileChange}
-                  accept="image/*,video/*"
-                  className="hidden"
+                <label className="text-xs font-bold text-neutral-400 block mb-1.5">
+                  Attach Photo or Video (Direct Cloud Upload)
+                </label>
+                <FileUpload
+                  folder="posts"
+                  accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
+                  allowImages={true}
+                  allowVideos={true}
+                  variant="dark"
+                  label="Upload Photo or Video"
+                  onUploadComplete={(url, meta) => {
+                    setUploadedMediaUrl(url);
+                    setUploadedMediaType(meta.mediaType);
+                    setPostMediaUrl('');
+                  }}
+                  onClear={() => {
+                    setUploadedMediaUrl('');
+                    setUploadedMediaType(null);
+                  }}
+                  onUploadStateChange={setIsUploadingPostMedia}
                 />
-                
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => modalFileInputRef.current?.click()}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-xs font-bold transition-all cursor-pointer"
-                  >
-                    <Upload className="w-4 h-4" />
-                    <span>Choose File from Device</span>
-                  </button>
-                  {postFile && (
-                    <span className="text-xs text-slate-300 font-mono truncate max-w-[200px]">
-                      {postFile.name}
-                    </span>
-                  )}
+              </div>
+
+              {!uploadedMediaUrl && (
+                <div>
+                  <label className="text-xs font-bold text-neutral-400 block mb-1">Or Media Web URL</label>
+                  <input
+                    type="text"
+                    placeholder="https://images.unsplash.com/photo-..."
+                    value={postMediaUrl}
+                    onChange={(e) => setPostMediaUrl(e.target.value)}
+                    className="w-full bg-[#121212] border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+                  />
                 </div>
+              )}
 
-                {postFile && postFilePreview && (
-                  <div className="relative mt-2 w-fit border border-emerald-500/40 rounded-xl overflow-hidden bg-black p-1">
-                    {postFile.type.startsWith('video/') ? (
-                      <video src={postFilePreview} controls className="h-32 w-auto max-w-full rounded-lg object-contain" />
-                    ) : (
-                      <img src={postFilePreview} alt="Selected preview" className="h-28 w-auto max-w-full rounded-lg object-cover" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleClearModalFile}
-                      className="absolute top-2 right-2 p-1 bg-black/80 hover:bg-rose-600 text-white rounded-full transition"
-                      title="Clear selected file"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-neutral-400 block mb-1">Or Media Web URL</label>
-                <input
-                  type="text"
-                  placeholder="https://images.unsplash.com/photo-..."
-                  value={postMediaUrl}
-                  onChange={(e) => setPostMediaUrl(e.target.value)}
-                  className="w-full bg-[#121212] border border-neutral-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-                />
-              </div>
-
-              {postMediaUrl && (
+              {!uploadedMediaUrl && postMediaUrl && (
                 <div className="relative w-fit group border border-emerald-500/40 rounded-2xl overflow-hidden shadow-md bg-black">
-                  {postMediaUrl.startsWith('data:video') || /\.(mp4|webm|mov|mkv|avi)($|\?)/i.test(postMediaUrl) ? (
+                  {/\.(mp4|webm|mov|mkv|avi)($|\?)/i.test(postMediaUrl) ? (
                     <video src={postMediaUrl} controls className="h-32 w-auto max-w-full object-contain" />
                   ) : (
                     <img src={postMediaUrl} alt="Post Attachment Preview" className="h-28 w-auto max-w-full object-cover" />
@@ -324,9 +272,9 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                 />
               </div>
 
-              {postError && (
-                <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl p-3 text-[11px] text-rose-200">
-                  Could not publish: {postError}
+              {submitPostError && (
+                <div className="bg-rose-500/10 border border-rose-500/40 rounded-xl px-3 py-2 text-xs text-rose-300">
+                  {submitPostError}
                 </div>
               )}
 
@@ -334,8 +282,16 @@ export const CreatePostModal: React.FC<CreatePostModalProps> = ({
                 <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-bold text-neutral-400">
                   Cancel
                 </button>
-                <button type="submit" disabled={isSubmitting} className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-xs rounded-xl shadow-md">
-                  {isSubmitting ? 'Publishing…' : 'Publish Post'}
+                <button
+                  type="submit"
+                  disabled={isSubmittingPost || isUploadingPostMedia}
+                  className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-xs rounded-xl shadow-md"
+                >
+                  {isUploadingPostMedia
+                    ? 'Uploading media...'
+                    : isSubmittingPost
+                    ? 'Publishing...'
+                    : 'Publish Post'}
                 </button>
               </div>
             </form>

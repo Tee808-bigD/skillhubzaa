@@ -5,7 +5,6 @@ Fully hardened production & development configuration.
 """
 
 import os
-import sys
 from pathlib import Path
 from datetime import timedelta
 
@@ -78,6 +77,10 @@ INSTALLED_APPS = [
     'core.apps.CoreConfig',
 ]
 
+USE_POSTGIS = env.bool('USE_POSTGIS', default=False)
+if USE_POSTGIS:
+    INSTALLED_APPS.append('django.contrib.gis')
+
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',  # CORS middleware at top
     'django.middleware.security.SecurityMiddleware',
@@ -86,6 +89,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'core.middleware.UpdateLastSeenMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -118,12 +122,14 @@ DB_ENGINE = env('DB_ENGINE', default='django.db.backends.sqlite3')
 if DATABASE_URL and hasattr(env, 'db'):
     try:
         DATABASES = {'default': env.db('DATABASE_URL')}
+        if USE_POSTGIS and 'postgresql' in DATABASES['default'].get('ENGINE', ''):
+            DATABASES['default']['ENGINE'] = 'django.contrib.gis.db.backends.postgis'
     except Exception:
         DATABASES = {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': BASE_DIR / 'db.sqlite3'}}
-elif 'postgresql' in DB_ENGINE:
+elif 'postgresql' in DB_ENGINE or 'postgis' in DB_ENGINE or USE_POSTGIS:
     DATABASES = {
         'default': {
-            'ENGINE': 'django.db.backends.postgresql',
+            'ENGINE': 'django.contrib.gis.db.backends.postgis' if USE_POSTGIS else 'django.db.backends.postgresql',
             'NAME': env('DB_NAME', default='skillhub_za_db'),
             'USER': env('DB_USER', default='postgres'),
             'PASSWORD': env('DB_PASSWORD', default='postgres'),
@@ -161,10 +167,72 @@ USE_TZ = True
 STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
-# Media files
+# Media files & Cloud Object Storage (Cloudflare R2 / AWS S3)
 NGROK_URL = env('NGROK_URL', default='https://engrainedly-subinvolute-silvana.ngrok-free.dev')
-MEDIA_URL = f'{NGROK_URL}/media/' if NGROK_URL else '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+AWS_ACCESS_KEY_ID = env('AWS_ACCESS_KEY_ID', default='').strip()
+AWS_SECRET_ACCESS_KEY = env('AWS_SECRET_ACCESS_KEY', default='').strip()
+AWS_STORAGE_BUCKET_NAME = env('AWS_STORAGE_BUCKET_NAME', default='').strip()
+AWS_S3_ENDPOINT_URL = env('AWS_S3_ENDPOINT_URL', default='').strip() or None
+AWS_S3_CUSTOM_DOMAIN = env('AWS_S3_CUSTOM_DOMAIN', default='').strip() or None
+AWS_S3_REGION_NAME = env('AWS_S3_REGION_NAME', default='auto').strip()
+AWS_S3_SIGNATURE_VERSION = 's3v4'
+AWS_S3_ADDRESSING_STYLE = 'path' if AWS_S3_ENDPOINT_URL else 'virtual'
+AWS_DEFAULT_ACL = None
+AWS_QUERYSTRING_AUTH = False if AWS_S3_CUSTOM_DOMAIN else True
+AWS_S3_OBJECT_PARAMETERS = {
+    'CacheControl': 'max-age=86400',
+}
+
+PRESIGNED_UPLOAD_EXPIRY_SECONDS = env.int('PRESIGNED_UPLOAD_EXPIRY_SECONDS', default=300)
+MAX_IMAGE_UPLOAD_BYTES = env.int('MAX_IMAGE_UPLOAD_BYTES', default=10 * 1024 * 1024)   # 10 MB
+MAX_VIDEO_UPLOAD_BYTES = env.int('MAX_VIDEO_UPLOAD_BYTES', default=50 * 1024 * 1024)   # 50 MB
+
+USE_R2_STORAGE = (
+    env.bool('USE_R2_STORAGE', default=False)
+    and bool(AWS_ACCESS_KEY_ID)
+    and bool(AWS_SECRET_ACCESS_KEY)
+    and bool(AWS_STORAGE_BUCKET_NAME)
+)
+
+if USE_R2_STORAGE:
+    STORAGES = {
+        'default': {
+            'BACKEND': 'storages.backends.s3.S3Storage',
+            'OPTIONS': {
+                'access_key': AWS_ACCESS_KEY_ID,
+                'secret_key': AWS_SECRET_ACCESS_KEY,
+                'bucket_name': AWS_STORAGE_BUCKET_NAME,
+                'endpoint_url': AWS_S3_ENDPOINT_URL,
+                'region_name': AWS_S3_REGION_NAME,
+                'custom_domain': AWS_S3_CUSTOM_DOMAIN,
+                'signature_version': AWS_S3_SIGNATURE_VERSION,
+                'addressing_style': AWS_S3_ADDRESSING_STYLE,
+                'querystring_auth': AWS_QUERYSTRING_AUTH,
+                'file_overwrite': False,
+            },
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
+    if AWS_S3_CUSTOM_DOMAIN:
+        MEDIA_URL = f'https://{AWS_S3_CUSTOM_DOMAIN.rstrip("/")}/'
+    elif AWS_S3_ENDPOINT_URL:
+        MEDIA_URL = f'{AWS_S3_ENDPOINT_URL.rstrip("/")}/{AWS_STORAGE_BUCKET_NAME}/'
+    else:
+        MEDIA_URL = f'https://{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com/'
+else:
+    STORAGES = {
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
+    MEDIA_URL = f'{NGROK_URL}/media/' if NGROK_URL else '/media/'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -235,13 +303,9 @@ CORS_ALLOWED_ORIGIN_REGEXES = [
     r"^https:\/\/.*\.run\.app$",
     r"^https:\/\/.*\.google\.com$",
     r"^https:\/\/.*\.ngrok-free\.dev$",
+    r"^https:\/\/.*\.vercel\.app$",
     r"^https:\/\/.*\.netlify\.app$",
 ]
-
-# Netlify deployment hosting the React app
-for netlify_origin in ['https://skillhubzaa.netlify.app']:
-    if netlify_origin not in CORS_ALLOWED_ORIGINS:
-        CORS_ALLOWED_ORIGINS.append(netlify_origin)
 
 extra_cors = env('CORS_ALLOWED_ORIGINS', default='')
 if extra_cors:
@@ -256,7 +320,7 @@ CSRF_TRUSTED_ORIGINS = [
     'https://*.run.app',
     'https://*.google.com',
     'https://*.ngrok-free.dev',
-    'https://skillhubzaa.netlify.app',
+    'https://*.vercel.app',
     'https://*.netlify.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
@@ -297,46 +361,72 @@ CSRF_COOKIE_SECURE = env.bool('CSRF_COOKIE_SECURE', default=False)
 SECURE_SSL_REDIRECT = env.bool('SECURE_SSL_REDIRECT', default=False)
 
 # Django Channels & Channel Layers Configuration
-REDIS_URL = env('REDIS_URL', default='')
-USE_REDIS_CHANNEL_LAYER = env.bool('USE_REDIS_CHANNEL_LAYER', default=False) or bool(REDIS_URL)
+# Production (DEBUG=False) always requires RedisChannelLayer for multi-worker delivery.
+# InMemoryChannelLayer is strictly limited to local development when DEBUG=True and no REDIS_URL is set.
+REDIS_URL = env('REDIS_URL', default='').strip()
+USE_REDIS_CHANNEL_LAYER = (not DEBUG) or env.bool('USE_REDIS_CHANNEL_LAYER', default=False) or bool(REDIS_URL)
 
-# Tests always use the in-memory layer so a local test run never needs Redis.
-TESTING = 'test' in sys.argv
-
-if TESTING:
-    CHANNEL_LAYERS = {
-        'default': {
-            'BACKEND': 'channels.layers.InMemoryChannelLayer',
-        },
-    }
-elif USE_REDIS_CHANNEL_LAYER:
+if USE_REDIS_CHANNEL_LAYER:
+    if not DEBUG and not REDIS_URL:
+        from django.core.exceptions import ImproperlyConfigured
+        raise ImproperlyConfigured(
+            'REDIS_URL must be configured in production (DEBUG=False) so Django Channels uses RedisChannelLayer.'
+        )
     CHANNEL_LAYERS = {
         'default': {
             'BACKEND': 'channels_redis.core.RedisChannelLayer',
             'CONFIG': {
                 'hosts': [REDIS_URL or ('127.0.0.1', 6379)],
-                # Per-channel buffer and message TTL. 60s expiry means messages
-                # sent during a brief reconnect are not lost.
-                'capacity': env.int('CHANNEL_LAYER_CAPACITY', default=1500),
-                'expiry': env.int('CHANNEL_LAYER_EXPIRY', default=60),
-                'group_expiry': env.int('CHANNEL_LAYER_GROUP_EXPIRY', default=86400),
+                'capacity': 1500,
+                'expiry': 10,
             },
         },
     }
-elif DEBUG:
+else:
     CHANNEL_LAYERS = {
         'default': {
             'BACKEND': 'channels.layers.InMemoryChannelLayer',
         },
     }
-else:
-    # Multiple ASGI workers cannot reach each other with an in-memory layer,
-    # so fail at startup instead of silently dropping messages in production.
-    from django.core.exceptions import ImproperlyConfigured
-    raise ImproperlyConfigured(
-        'REDIS_URL (or USE_REDIS_CHANNEL_LAYER=True) is required when DEBUG=False. '
-        'Set it to a managed Redis instance so WebSocket messages reach all workers.'
-    )
+
+# Structured Logging Configuration (Observability for WebSockets, Auth, and Health)
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'structured': {
+            'format': '%(asctime)s [%(levelname)s] %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'structured',
+        },
+    },
+    'loggers': {
+        'skillhub.chat': {
+            'handlers': ['console'],
+            'level': env('LOG_LEVEL', default='INFO'),
+            'propagate': False,
+        },
+        'skillhub.auth': {
+            'handlers': ['console'],
+            'level': env('LOG_LEVEL', default='INFO'),
+            'propagate': False,
+        },
+        'skillhub.health': {
+            'handlers': ['console'],
+            'level': 'WARNING',
+            'propagate': False,
+        },
+        'skillhub.startup': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            'propagate': False,
+        },
+    },
+}
 
 # ==============================================================================
 # DMCA & ECTA CHAPTER XI DESIGNATED COPYRIGHT AGENT
@@ -350,3 +440,14 @@ DMCA_COPYRIGHT_AGENT = {
     'online_takedown_url': 'https://skillhub.co.za/dmca',
 }
 
+# ==============================================================================
+# AI CAREER COACH (GEMINI API + CELERY BACKGROUND WORKER)
+# ==============================================================================
+GEMINI_API_KEY = env('GEMINI_API_KEY', default='').strip()
+CELERY_BROKER_URL = env('CELERY_BROKER_URL', default=REDIS_URL or 'redis://127.0.0.1:6379/0')
+CELERY_RESULT_BACKEND = env('CELERY_RESULT_BACKEND', default=CELERY_BROKER_URL)
+CELERY_TASK_ALWAYS_EAGER = env.bool('CELERY_TASK_ALWAYS_EAGER', default=False)
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+CELERY_TIMEZONE = TIME_ZONE

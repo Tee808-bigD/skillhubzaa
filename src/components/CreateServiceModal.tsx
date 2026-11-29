@@ -8,6 +8,15 @@ interface CreateServiceModalProps {
   onCreateService: (newService: YouthService) => void;
 }
 
+const SA_HUB_COORDINATES: Record<string, { label: string; province: SouthAfricanProvince; lat: number; lng: number }> = {
+  johannesburg_cbd: { label: 'Braamfontein / Johannesburg CBD', province: 'Gauteng', lat: -26.1929, lng: 28.0305 },
+  soweto: { label: 'Vilakazi St, Soweto', province: 'Gauteng', lat: -26.2678, lng: 27.8585 },
+  sandton: { label: 'Sandton / Rosebank, JHB', province: 'Gauteng', lat: -26.1458, lng: 28.0444 },
+  pretoria: { label: 'Pretoria Central, Tshwane', province: 'Gauteng', lat: -25.7479, lng: 28.2293 },
+  cape_town: { label: 'Bree Street, Cape Town', province: 'Western Cape', lat: -33.9249, lng: 18.4241 },
+  durban: { label: 'Florida Rd, Durban', province: 'KwaZulu-Natal', lat: -29.8587, lng: 31.0218 },
+};
+
 export const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
   currentUser,
   onClose,
@@ -18,11 +27,31 @@ export const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
   const [priceZar, setPriceZar] = useState<number>(500);
   const [priceUnit, setPriceUnit] = useState<'project' | 'hour' | 'day'>('project');
   const [deliveryTime, setDeliveryTime] = useState('2 - 3 Days');
-  const [location, setLocation] = useState(currentUser.location || 'London, UK');
+  const [selectedHub, setSelectedHub] = useState<string>('johannesburg_cbd');
+  const [location, setLocation] = useState(
+    currentUser.business_address || currentUser.location || SA_HUB_COORDINATES.johannesburg_cbd.label
+  );
   const [province, setProvince] = useState<SouthAfricanProvince>(currentUser.province || 'Gauteng');
+  const [latitude, setLatitude] = useState<number>(
+    currentUser.business_latitude ?? SA_HUB_COORDINATES.johannesburg_cbd.lat
+  );
+  const [longitude, setLongitude] = useState<number>(
+    currentUser.business_longitude ?? SA_HUB_COORDINATES.johannesburg_cbd.lng
+  );
   const [phone, setPhone] = useState(currentUser.phone || '+27 72 345 6789');
   const [description, setDescription] = useState('');
   const [deliverablesText, setDeliverablesText] = useState('Fast delivery, 100% satisfaction guarantee, Quality work');
+
+  const handleHubChange = (hubKey: string) => {
+    setSelectedHub(hubKey);
+    const hub = SA_HUB_COORDINATES[hubKey];
+    if (hub) {
+      setLocation(hub.label);
+      setProvince(hub.province);
+      setLatitude(hub.lat);
+      setLongitude(hub.lng);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,7 +77,10 @@ export const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
       deliverables,
       phone,
       tags: [category.replace('_', ' '), province, 'Youth Freelance'],
-      verifiedYouth: true
+      verifiedYouth: true,
+      locationName: location,
+      latitude,
+      longitude
     };
 
     onCreateService(newService);
@@ -129,7 +161,20 @@ export const CreateServiceModal: React.FC<CreateServiceModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="text-xs font-extrabold text-slate-700 block mb-1">Map Zone / Hub</label>
+              <select
+                value={selectedHub}
+                onChange={(e) => handleHubChange(e.target.value)}
+                className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
+              >
+                {Object.entries(SA_HUB_COORDINATES).map(([key, hub]) => (
+                  <option key={key} value={key}>{hub.label}</option>
+                ))}
+              </select>
+            </div>
+
             <div>
               <label className="text-xs font-extrabold text-slate-700 block mb-1">Town / Metro Area</label>
               <input

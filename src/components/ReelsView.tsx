@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Reel, User, ChatConversation, SocialPost } from '../types';
-import { FileUploadWithScan } from './FileUploadWithScan';
+import { FileUpload } from './FileUpload';
 import { ReelCard } from './ReelCard';
 import { CommentDrawer, CommentItem } from './CommentDrawer';
 import { ShareModal } from './ShareModal';
@@ -110,6 +110,8 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
   const [newReelCategory, setNewReelCategory] = useState<'web_dev' | 'design' | 'trades' | 'tutoring'>('web_dev');
   const [newReelIsPortfolio, setNewReelIsPortfolio] = useState(true);
   const [newReelAudioTrack, setNewReelAudioTrack] = useState('');
+  const [isUploadingReelVideo, setIsUploadingReelVideo] = useState(false);
+  const [reelError, setReelError] = useState<string | null>(null);
 
   // Filter reels based on selected category tab
   const filteredReels = useMemo(() => {
@@ -198,10 +200,12 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
 
   const handlePublishReel = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isUploadingReelVideo) return;
     if (!newReelVideoUrl.trim()) {
-      alert('Please upload a video or provide a valid video link.');
+      setReelError('Please upload a video or provide a valid video link.');
       return;
     }
+    setReelError(null);
 
     const skillsArray = newReelSkills.split(',').map(s => s.trim()).filter(Boolean);
 
@@ -452,14 +456,25 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
 
             <form onSubmit={handlePublishReel} className="space-y-3.5">
               
-              {/* Video upload with virus scan */}
+              {/* Video upload via pre-signed URL */}
               <div>
                 <label className="text-xs font-bold text-neutral-300 block mb-1">
-                  Video File (Auto Malware Scanned)
+                  Video File (Direct Cloud Upload)
                 </label>
-                <FileUploadWithScan
-                  label="Select MP4 / WebM File"
-                  onFileSelect={(url) => setNewReelVideoUrl(url)}
+                <FileUpload
+                  folder="reels"
+                  accept="video/mp4,video/webm,video/quicktime"
+                  allowImages={false}
+                  allowVideos={true}
+                  maxSizeMB={50}
+                  variant="dark"
+                  label="Select MP4 / WebM / MOV File"
+                  onUploadComplete={(url) => {
+                    setNewReelVideoUrl(url);
+                    setReelError(null);
+                  }}
+                  onClear={() => setNewReelVideoUrl('')}
+                  onUploadStateChange={setIsUploadingReelVideo}
                 />
               </div>
 
@@ -551,6 +566,12 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                 />
               </div>
 
+              {reelError && (
+                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/40 text-rose-300 text-xs font-semibold">
+                  {reelError}
+                </div>
+              )}
+
               <div className="pt-2 flex justify-end gap-3">
                 <button
                   type="button"
@@ -561,9 +582,10 @@ export const ReelsView: React.FC<ReelsViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl shadow-md transition cursor-pointer"
+                  disabled={isUploadingReelVideo}
+                  className="px-5 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-black text-xs rounded-xl shadow-md transition cursor-pointer"
                 >
-                  Publish Showcase
+                  {isUploadingReelVideo ? 'Uploading Video...' : 'Publish Showcase'}
                 </button>
               </div>
             </form>

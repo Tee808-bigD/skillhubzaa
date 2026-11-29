@@ -1,19 +1,56 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 
 // Base URL: Points to Django backend or falls back to relative /api/
+const normalizeBaseUrl = (url: string): string => {
+  const trimmed = url.trim();
+  return trimmed.endsWith('/') ? trimmed : `${trimmed}/`;
+};
+
+const getViteEnv = (): Record<string, any> => {
+  return (typeof import.meta !== 'undefined' && (import.meta as any).env) || {};
+};
+
 const getBaseUrl = (): string => {
   if (typeof window !== 'undefined') {
-    if (import.meta.env.VITE_API_BASE_URL) {
-      return import.meta.env.VITE_API_BASE_URL;
+    const env = getViteEnv();
+    const envUrl = env.VITE_API_BASE_URL || env.VITE_API_URL;
+    if (envUrl) {
+      return normalizeBaseUrl(envUrl);
     }
     const customUrl = localStorage.getItem('skillhub_custom_api_url');
-    if (customUrl) return customUrl;
+    if (customUrl) return normalizeBaseUrl(customUrl);
   }
   return '/api/';
 };
 
 export const API_BASE_URL = getBaseUrl();
 export const DJANGO_LOCAL_URL = 'http://127.0.0.1:8000/api/';
+
+/**
+ * Startup environment check:
+ * - In DEV, logs resolved VITE_API_URL / VITE_API_BASE_URL so local vs remote target is explicit.
+ * - In PROD on a non-localhost origin, fails loudly in console if no remote API URL is configured.
+ */
+export const validateFrontendEnv = (): void => {
+  if (typeof window === 'undefined') return;
+  const env = getViteEnv();
+  const configuredUrl = env.VITE_API_URL || env.VITE_API_BASE_URL;
+  const customUrl = localStorage.getItem('skillhub_custom_api_url');
+
+  if (env.DEV) {
+    console.info('[SkillHub Startup] VITE_API_URL:', env.VITE_API_URL ?? '(undefined)', '| Active API_BASE_URL:', API_BASE_URL);
+    if (!configuredUrl && !customUrl) {
+      console.warn('[SkillHub Startup] VITE_API_URL is undefined; using relative /api/ proxy.');
+    }
+  } else if (env.PROD && !configuredUrl && !customUrl) {
+    const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    if (!isLocalHost) {
+      console.error(
+        '[SkillHub Startup Error] Neither VITE_API_URL nor VITE_API_BASE_URL is configured in production! API requests will hit /api/ on the frontend host instead of your Django backend.'
+      );
+    }
+  }
+};
 
 // Helper to read CSRF token cookie from browser
 export const getCsrfToken = (): string | null => {
@@ -105,34 +142,59 @@ export const isUserLoggedIn = (): boolean => {
   return !!getAccessToken();
 };
 
-// Single-flight token refresh: concurrent 401s (or a 4001 WebSocket close)
-// share one refresh request instead of racing each other.
-let refreshPromise: Promise<string | null> | null = null;
+/**
+ * Safely checks whether a JWT access token is expired or within bufferSeconds of expiry.
+ */
+export const isTokenExpired = (token?: string | null, bufferSeconds = 30): boolean => {
+  if (!token) return true;
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return false; // Non-JWT opaque token
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded));
+    if (typeof payload.exp !== 'number') return false;
+    return Date.now() >= (payload.exp - bufferSeconds) * 1000;
+  } catch {
+    return false;
+  }
+};
 
-export const refreshAccessToken = (): Promise<string | null> => {
-  if (typeof window === 'undefined') return Promise.resolve(null);
-  if (refreshPromise) return refreshPromise;
+// Single-flight promise lock so concurrent HTTP 401s and WebSocket reconnects share one refresh call
+let activeRefreshPromise: Promise<string | null> | null = null;
 
-  refreshPromise = (async () => {
+/**
+ * Refreshes the JWT access token via HttpOnly cookie or stored refresh token.
+ * Deduplicates concurrent refresh calls to prevent SimpleJWT rotation conflicts.
+ */
+export const refreshAccessToken = async (): Promise<string | null> => {
+  if (activeRefreshPromise) {
+    return activeRefreshPromise;
+  }
+
+  activeRefreshPromise = (async () => {
+    const refreshToken = getRefreshToken();
     try {
-      const token = getRefreshToken();
+      const payload = refreshToken ? { refresh: refreshToken } : {};
       const res = await axios.post<{ access: string; refresh?: string }>(
         `${API_BASE_URL}token/refresh/`,
-        token ? { refresh: token } : {},
+        payload,
         {
           headers: {
             'Content-Type': 'application/json',
             'ngrok-skip-browser-warning': 'true',
           },
           withCredentials: true,
-          timeout: 10000,
         }
       );
 
-      if (!res.data?.access) return null;
-      const isRemembered = localStorage.getItem(REMEMBER_ME_KEY) === 'true';
-      setTokens(res.data.access, res.data.refresh, isRemembered);
-      return res.data.access;
+      if (res.data?.access) {
+        const isRemembered =
+          typeof window !== 'undefined' && localStorage.getItem(REMEMBER_ME_KEY) === 'true';
+        setTokens(res.data.access, res.data.refresh, isRemembered);
+        return res.data.access;
+      }
+      return null;
     } catch {
       clearTokens();
       if (typeof window !== 'undefined') {
@@ -140,11 +202,11 @@ export const refreshAccessToken = (): Promise<string | null> => {
       }
       return null;
     } finally {
-      refreshPromise = null;
+      activeRefreshPromise = null;
     }
   })();
 
-  return refreshPromise;
+  return activeRefreshPromise;
 };
 
 /**
@@ -206,10 +268,10 @@ apiClient.interceptors.response.use(
 
     if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
       originalRequest._retry = true;
-      const newAccess = await refreshAccessToken();
-      if (newAccess) {
+      const newAccessToken = await refreshAccessToken();
+      if (newAccessToken) {
         if (originalRequest.headers) {
-          originalRequest.headers.Authorization = `Bearer ${newAccess}`;
+          originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
         }
         return apiClient(originalRequest);
       }
@@ -311,6 +373,22 @@ export const extractDjangoErrorMessage = (err: any): string => {
   }
 
   return 'Registration failed. Please review your details and try again.';
+};
+
+export const buildWebSocketUrl = (wsPath: string): string => {
+  const normalizedPath = wsPath.startsWith('/') ? wsPath : `/${wsPath}`;
+  if (typeof window === 'undefined') return `ws://localhost:3000${normalizedPath}`;
+  if (API_BASE_URL.startsWith('http://') || API_BASE_URL.startsWith('https://')) {
+    try {
+      const parsed = new URL(API_BASE_URL);
+      const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+      return `${wsProto}//${parsed.host}${normalizedPath}`;
+    } catch {
+      // Fallback to window location below
+    }
+  }
+  const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${wsProto}//${window.location.host}${normalizedPath}`;
 };
 
 export default apiClient;

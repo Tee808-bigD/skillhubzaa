@@ -1,28 +1,23 @@
 import React, { useState } from 'react';
-import { ExternalLink, Eye, Play, X, Layers, Sparkles } from 'lucide-react';
+import { ExternalLink, Eye, Play, X, Layers } from 'lucide-react';
 import { PortfolioItem } from '../types';
 
 interface PortfolioGridProps {
   items: PortfolioItem[];
-  availableSkills?: string[];
   isOwnProfile?: boolean;
   onAddItem?: () => void;
 }
 
 export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
   items,
-  availableSkills = [],
   isOwnProfile,
   onAddItem
 }) => {
   const [selectedSkill, setSelectedSkill] = useState<string>('All');
   const [activeModalItem, setActiveModalItem] = useState<PortfolioItem | null>(null);
 
-  // Extract all unique skills across all portfolio items combined with profile skills
-  const allSkills = ['All', ...Array.from(new Set([
-    ...availableSkills,
-    ...items.flatMap(item => item.skills || [])
-  ])).filter(Boolean)];
+  // Extract all unique skills across all portfolio items
+  const allSkills = ['All', ...Array.from(new Set(items.flatMap(item => item.skills || [])))];
 
   const filteredItems = selectedSkill === 'All'
     ? items
@@ -62,7 +57,32 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
       </div>
 
       {/* Portfolio Grid */}
-      {filteredItems.length > 0 ? (
+      {items.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-dashed border-slate-300 p-12 text-center space-y-3">
+          <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto border border-emerald-100">
+            <Layers className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-extrabold text-slate-900">
+              No portfolio projects yet
+            </p>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              {isOwnProfile
+                ? 'Showcase your best work, case studies, or completed projects so clients can evaluate your craft.'
+                : 'This user has not added any portfolio case studies yet.'}
+            </p>
+          </div>
+          {isOwnProfile && onAddItem && (
+            <button
+              type="button"
+              onClick={onAddItem}
+              className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl shadow-xs transition cursor-pointer"
+            >
+              + Add Your First Project
+            </button>
+          )}
+        </div>
+      ) : filteredItems.length > 0 ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredItems.map(item => (
             <div
@@ -139,7 +159,7 @@ export const PortfolioGrid: React.FC<PortfolioGridProps> = ({
           </p>
           <button
             onClick={() => setSelectedSkill('All')}
-            className="text-xs font-bold text-emerald-600 hover:underline"
+            className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
           >
             Clear filter and view all projects
           </button>

@@ -22,6 +22,7 @@ export type GlobalRegion =
 
 export interface User {
   id: string;
+  username?: string;
   name: string;
   handle: string;
   email?: string;
@@ -79,6 +80,7 @@ export interface MapPin {
   address?: string;
   priceZar?: number;
   username?: string;
+  distance_km?: number | null;
   data?: any;
 }
 
@@ -257,6 +259,10 @@ export interface YouthService {
   phone: string;
   tags: string[];
   verifiedYouth: boolean;
+  locationName?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  distanceKm?: number | null;
 }
 
 export interface Mentor {
@@ -274,14 +280,29 @@ export interface Mentor {
   feeZar: string; // 'Free Youth Mentorship' or 'R150 / session'
 }
 
+export type NotificationType =
+  | 'message'
+  | 'job_application'
+  | 'job_completed'
+  | 'learnership'
+  | 'course'
+  | 'service_booking'
+  | 'mentor'
+  | 'review'
+  | 'system';
+
 export interface Notification {
   id: string;
-  type: 'learnership' | 'course' | 'service_booking' | 'mentor' | 'system';
+  type: NotificationType;
   title: string;
   message: string;
   timestamp: string;
+  createdAt?: string;
   read: boolean;
   actionUrl?: string;
+  actorName?: string;
+  actorAvatar?: string | null;
+  metadata?: Record<string, any>;
 }
 
 export type MainView = 
@@ -420,6 +441,9 @@ export interface ChatMessage {
   timestamp: string;
   isMe: boolean;
   mediaUrl?: string;
+  messageType?: 'text' | 'offer' | 'service_share' | 'call_invite' | 'file';
+  deliveryStatus?: 'sent' | 'delivered' | 'read';
+  metadata?: any;
 }
 
 export interface ChatConversation {
@@ -429,6 +453,7 @@ export interface ChatConversation {
   participantHandle: string;
   participantAvatar: string;
   online: boolean;
+  lastSeen?: string;
   lastMessage: string;
   lastMessageTime: string;
   unreadCount: number;
@@ -450,9 +475,14 @@ export type SessionCategory =
 export interface SessionSpeaker {
   id: string;
   name: string;
+  username?: string;
   avatar: string;
   role: string;
   isSpeaking?: boolean;
+  isMuted?: boolean;
+  isCameraOn?: boolean;
+  isScreenSharing?: boolean;
+  handRaised?: boolean;
 }
 
 export interface LiveSession {
@@ -461,6 +491,7 @@ export interface LiveSession {
   subtitle?: string;
   description: string;
   category: 'Tech' | 'Design' | 'Trades' | 'Business' | 'Career';
+  mediaMode?: 'audio' | 'video';
   agenda: string[];
   hostId: string;
   hostName: string;
@@ -480,8 +511,10 @@ export interface LiveSession {
   isPaid: boolean;
   priceAmount?: number; // e.g. 25
   priceCurrency?: string; // e.g. "$" or "R"
+  hasTicket?: boolean;
+  livekitRoomName?: string;
   speakers: SessionSpeaker[];
-  listeners: { id: string; name: string; avatar: string }[];
+  listeners: { id: string; name: string; username?: string; avatar: string; handRaised?: boolean }[];
   isFollowed?: boolean;
   isNotified?: boolean;
   replayDuration?: string;
@@ -491,3 +524,4 @@ export interface LiveSession {
   linkedServiceId?: string;
   linkedServiceTitle?: string;
 }
+

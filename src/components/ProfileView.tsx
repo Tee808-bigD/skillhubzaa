@@ -1,4 +1,4 @@
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect, useCallback } from 'react';
 import { User, Course, Learnership, YouthService, SocialPost, Review, PortfolioItem, ProfessionalServiceItem, ExternalCourse } from '../types';
 import { SavedCoursesView } from './SavedCoursesView';
 import { 
@@ -6,12 +6,6 @@ import {
   CheckCircle2, 
   ShieldCheck, 
   Star, 
-  MapPin, 
-  Clock, 
-  Briefcase, 
-  Award, 
-  BookOpen, 
-  ShoppingBag, 
   Camera, 
   RefreshCw, 
   Download, 
@@ -19,27 +13,21 @@ import {
   Shield, 
   ArrowLeft, 
   MessageSquare, 
-  Send, 
   Bookmark, 
-  UserCheck, 
-  UserPlus, 
   Trash2, 
   ThumbsUp, 
-  DollarSign, 
-  Check, 
   X, 
   FolderGit2, 
-  Layers, 
-  FileText,
-  Calendar,
-  Sparkles
+  Briefcase,
+  ShoppingBag
 } from 'lucide-react';
-import { uploadAvatar, logout } from '../api/auth';
+import { uploadAvatar, logout, getCurrentUser, mapUserSummaryToUser } from '../api/auth';
 import apiClient from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 import { ReviewCard } from './ReviewCard';
 import { PortfolioGrid } from './PortfolioGrid';
 import { ServiceCard } from './ServiceCard';
-import { initialReviews, initialPortfolioItems, initialProfessionalServices } from '../data/mockData';
+import { EditProfileModal } from './EditProfileModal';
 
 interface ProfileViewProps {
   currentUser: User;
@@ -84,22 +72,25 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenDirectChat,
   onBackToOwnProfile
 }) => {
-  const isOwnProfile = !viewedUser || viewedUser.id === currentUser.id || viewedUser.name === currentUser.name;
-  const targetUser = isOwnProfile ? currentUser : viewedUser!;
+  const { isAuthenticated, user: authUser, updateUser: updateAuthUser } = useAuth();
+  const isOwnProfile = Boolean(!viewedUser || viewedUser.id === currentUser.id);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(false);
+
+  const mappedAuthUser = useMemo(
+    () => (authUser ? mapUserSummaryToUser(authUser, currentUser) : currentUser),
+    [authUser, currentUser]
+  );
+
+  const targetUser = isOwnProfile
+    ? (isAuthenticated && authUser ? mappedAuthUser : currentUser)
+    : (viewedUser || currentUser);
 
   // Primary active tab
   const [activeTab, setActiveTab] = useState<'portfolio' | 'services' | 'reviews' | 'posts' | 'courses' | 'saved_courses' | 'saved_learnerships' | 'saved_posts' | 'privacy'>('portfolio');
 
-  // Interactive Profile State
+  // Interactive Profile Edit Modal State
   const [isEditing, setIsEditing] = useState(false);
-  const [isFollowing, setIsFollowing] = useState(false);
   const [isBookmarked, setIsBookmarked] = useState(false);
-  const [name, setName] = useState(targetUser.name);
-  const [title, setTitle] = useState(targetUser.title || targetUser.primarySkill || 'Professional Specialist');
-  const [bio, setBio] = useState(targetUser.bio || '');
-  const [skills, setSkills] = useState(targetUser.skills ? targetUser.skills.join(', ') : '');
-  const [hourlyRate, setHourlyRate] = useState(targetUser.hourlyRate || '$65/hr');
-  const [availability, setAvailability] = useState(targetUser.availability || 'Available Now');
 
   // Avatar Upload State
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
@@ -128,179 +119,72 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [newPortTitle, setNewPortTitle] = useState('');
   const [newPortDesc, setNewPortDesc] = useState('');
   const [newPortMedia, setNewPortMedia] = useState('https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=800&auto=format&fit=crop&q=80');
-  const [newPortSkills, setNewPortSkills] = useState('React, TypeScript, Tailwind');
+  const [newPortSkills, setNewPortSkills] = useState('');
   const [newPortClient, setNewPortClient] = useState('');
 
-  // Synchronize state whenever viewed targetUser changes
-  React.useEffect(() => {
-    setName(targetUser.name);
-    setTitle(targetUser.title || targetUser.primarySkill || 'Professional Specialist');
-    setBio(targetUser.bio || '');
-    setSkills(targetUser.skills ? targetUser.skills.join(', ') : '');
-    setHourlyRate(targetUser.hourlyRate || '$65/hr');
-    setAvailability(targetUser.availability || 'Available Now');
-  }, [targetUser.id, targetUser.name, targetUser.bio, targetUser.skills, targetUser.title, targetUser.hourlyRate]);
+  const mappedUserServices: ProfessionalServiceItem[] = useMemo(
+    () =>
+      (userServices || []).map((s) => ({
+        id: s.id,
+        userId: s.providerId,
+        title: s.title,
+        description: s.description,
+        price: `R${s.priceZar}`,
+        deliveryDays: s.deliveryTime,
+        features: s.deliverables,
+        category: s.category,
+      })),
+    [userServices]
+  );
 
-  // Derived Dynamic Data for Reviews, Portfolio, and Services tailored to the targetUser
-  const [reviewsList, setReviewsList] = useState<Review[]>(() => {
-    if (initialReviewsProp && initialReviewsProp.length > 0) return initialReviewsProp;
-    return initialReviews;
-  });
+  // Dynamic Lists (no hardcoded mock fallbacks)
+  const [reviewsList, setReviewsList] = useState<Review[]>(() => initialReviewsProp ?? []);
+  const [portfolioList, setPortfolioList] = useState<PortfolioItem[]>(() => initialPortfolioProp ?? []);
+  const [servicesList, setServicesList] = useState<ProfessionalServiceItem[]>(() => initialServicesProp ?? mappedUserServices);
 
-  const [portfolioList, setPortfolioList] = useState<PortfolioItem[]>(() => {
-    if (initialPortfolioProp && initialPortfolioProp.length > 0) return initialPortfolioProp;
+  useEffect(() => {
+    setReviewsList(initialReviewsProp ?? []);
+    setPortfolioList(initialPortfolioProp ?? []);
+    setServicesList(initialServicesProp ?? mappedUserServices);
+  }, [targetUser.id, initialReviewsProp, initialPortfolioProp, initialServicesProp, mappedUserServices]);
 
-    // Tailor portfolio to specific top professionals if viewed
-    if (targetUser.name.toLowerCase().includes('sarah chen')) {
-      return [
-        {
-          id: 'port_sc_1',
-          userId: targetUser.id,
-          title: 'High-Frequency Financial Trading Terminal',
-          description: 'Multi-threaded React 18 & TypeScript trading portal with WebSocket streaming, sub-millisecond order books, and real-time market depth.',
-          mediaUrl: 'https://images.unsplash.com/photo-1611974789855-9c2a0a7236a3?w=800&auto=format&fit=crop&q=80',
-          mediaType: 'image',
-          client: 'FinTech Capital UK',
-          category: 'Web Development',
-          skills: ['React', 'TypeScript', 'WebSockets', 'Tailwind CSS'],
-          liveUrl: 'https://example.com/demo/terminal',
-          createdAt: 'August 2026'
-        },
-        {
-          id: 'port_sc_2',
-          userId: targetUser.id,
-          title: 'Healthcare EHR Micro-Frontend Suite',
-          description: 'HIPAA-compliant modular clinical portal used by 45,000 clinicians across NHS trust partner hospitals.',
-          mediaUrl: 'https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?w=800&auto=format&fit=crop&q=80',
-          mediaType: 'image',
-          client: 'NHS Health Innovation',
-          category: 'Cloud Engineering',
-          skills: ['Node.js', 'React', 'Docker', 'GraphQL'],
-          liveUrl: 'https://example.com/demo/ehr',
-          createdAt: 'July 2026'
+  // Fetch authenticated user's real profile from GET /api/users/me/
+  const onUpdateUserRef = useRef(onUpdateUser);
+  onUpdateUserRef.current = onUpdateUser;
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
+  useEffect(() => {
+    if (!isOwnProfile || !isAuthenticated) return;
+    let isCancelled = false;
+
+    const fetchProfile = async () => {
+      setIsLoadingProfile(true);
+      try {
+        const freshSummary = await getCurrentUser();
+        if (!isCancelled && freshSummary) {
+          onUpdateUserRef.current(mapUserSummaryToUser(freshSummary, currentUserRef.current));
         }
-      ];
-    } else if (targetUser.name.toLowerCase().includes('elena rostova')) {
-      return [
-        {
-          id: 'port_er_1',
-          userId: targetUser.id,
-          title: 'FinTech Brand Identity & Iconography System',
-          description: 'Comprehensive brand guidelines, geometric logo mark, custom typography pairing, and marketing design token system.',
-          mediaUrl: 'https://images.unsplash.com/photo-1600132806370-bf17e65e942f?w=800&auto=format&fit=crop&q=80',
-          mediaType: 'image',
-          client: 'London FinTech Venture',
-          category: 'Brand Design',
-          skills: ['Brand Identity', 'Figma', 'UI/UX Design', 'Design Systems'],
-          liveUrl: 'https://example.com/demo/branding',
-          createdAt: 'August 2026'
-        },
-        {
-          id: 'port_er_2',
-          userId: targetUser.id,
-          title: 'Modern Mobile Banking UI Architecture',
-          description: 'Cross-platform iOS/Android application visual design system with micro-interactions, dark mode, and design system tokens.',
-          mediaUrl: 'https://images.unsplash.com/photo-1551288049-bebda4e38f71?w=800&auto=format&fit=crop&q=80',
-          mediaType: 'image',
-          client: 'Berlin NeoBank',
-          category: 'Mobile UI/UX',
-          skills: ['Figma', 'Prototyping', 'Mobile UI', 'WCAG AA'],
-          liveUrl: 'https://example.com/demo/neobank',
-          createdAt: 'July 2026'
+      } catch (err) {
+        console.warn('Unable to refresh /api/users/me/:', err);
+      } finally {
+        if (!isCancelled) {
+          setIsLoadingProfile(false);
         }
-      ];
-    } else if (targetUser.name.toLowerCase().includes('michael botha')) {
-      return [
-        {
-          id: 'port_mb_1',
-          userId: targetUser.id,
-          title: 'Commercial Solar Microgrid & Inverter Array',
-          description: 'Engineered an 85kW rooftop photovoltaic system with smart inverters, emergency battery backup, and grid telemetry integration.',
-          mediaUrl: 'https://images.unsplash.com/photo-1509391365360-2e959784a276?w=800&auto=format&fit=crop&q=80',
-          mediaType: 'image',
-          client: 'CleanPower Ontario',
-          category: 'Renewable Energy',
-          skills: ['Solar PV', 'Smart Inverters', 'Grid Integration', 'CAD'],
-          liveUrl: 'https://example.com/demo/solar',
-          createdAt: 'August 2026'
-        }
-      ];
-    }
+      }
+    };
 
-    return initialPortfolioItems;
-  });
-
-  const [servicesList, setServicesList] = useState<ProfessionalServiceItem[]>(() => {
-    if (initialServicesProp && initialServicesProp.length > 0) return initialServicesProp;
-
-    if (targetUser.name.toLowerCase().includes('sarah chen')) {
-      return [
-        {
-          id: 'serv_sc_1',
-          userId: targetUser.id,
-          title: 'Full-Stack Architecture & Production App Delivery',
-          description: 'Turnkey React + TypeScript web app with secure Node.js backend, automated tests, and CI/CD deployment.',
-          price: '$850',
-          deliveryDays: '5-7 days',
-          features: ['TypeScript strict mode', 'REST/GraphQL APIs', 'Authentication & JWT', '100% test coverage for critical paths'],
-          category: 'Engineering'
-        },
-        {
-          id: 'serv_sc_2',
-          userId: targetUser.id,
-          title: 'Real-time WebSocket & Performance Tuning Audit',
-          description: 'Diagnose bottlenecks, reduce load latency, and implement high-concurrency event messaging.',
-          price: '$500',
-          deliveryDays: '3 days',
-          features: ['Lighthouse 95+ guarantee', 'WebSocket server architecture', 'Database indexing', 'Memory leak prevention'],
-          category: 'Performance'
-        }
-      ];
-    } else if (targetUser.name.toLowerCase().includes('elena rostova')) {
-      return [
-        {
-          id: 'serv_er_1',
-          userId: targetUser.id,
-          title: 'Complete Brand Identity & Modern Logo System',
-          description: 'Distinctive visual identity, vector logo variations, color hierarchy, typography tokens, and social media kit.',
-          price: '$450',
-          deliveryDays: '4 days',
-          features: ['3 distinct creative directions', 'Vector master files (SVG, AI, PDF)', 'Style guide documentation', 'Full commercial rights'],
-          category: 'Design'
-        },
-        {
-          id: 'serv_er_2',
-          userId: targetUser.id,
-          title: 'End-to-End SaaS & Mobile UI/UX Design System',
-          description: 'Production-ready Figma components, user journey wireframes, and interactive prototype.',
-          price: '$650',
-          deliveryDays: '6 days',
-          features: ['100% auto-layout components', 'WCAG AA accessible contrast', 'Interactive prototype', 'Developer handoff specs'],
-          category: 'UI/UX'
-        }
-      ];
-    } else if (targetUser.name.toLowerCase().includes('michael botha')) {
-      return [
-        {
-          id: 'serv_mb_1',
-          userId: targetUser.id,
-          title: 'Residential & Commercial Solar Design & System Audit',
-          description: 'Photovoltaic load calculations, inverter sizing, shading simulations, and municipal regulatory compliance blueprint.',
-          price: '$450',
-          deliveryDays: '3 days',
-          features: ['Yield simulation report', 'Inverter & battery sizing', 'ROI & payback forecast', 'Equipment bill of materials'],
-          category: 'Solar Energy'
-        }
-      ];
-    }
-
-    return initialProfessionalServices;
-  });
+    fetchProfile();
+    return () => {
+      isCancelled = true;
+    };
+  }, [isOwnProfile, isAuthenticated]);
 
   // Country Flag & Location formatter
   const formattedLocation = useMemo(() => {
-    const loc = targetUser.location || 'Global';
-    const c = targetUser.country || '';
+    const loc = (targetUser.location || '').trim();
+    const c = (targetUser.country || '').trim();
+    if (!loc && !c) return 'Location not set';
     if (loc.toLowerCase().includes('berlin') || c.toLowerCase().includes('germany')) {
       return '🇩🇪 Berlin, Germany';
     }
@@ -311,12 +195,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       return '🇨🇦 Toronto, Canada';
     }
     if (loc.toLowerCase().includes('johannesburg') || loc.toLowerCase().includes('soweto') || c.toLowerCase().includes('south africa')) {
-      return '🇿🇦 Johannesburg, South Africa';
+      return `🇿🇦 ${loc}`;
     }
     if (targetUser.flagEmoji) {
       return `${targetUser.flagEmoji} ${loc}${c ? `, ${c}` : ''}`;
     }
-    return `🌐 ${loc}${c ? `, ${c}` : ''}`;
+    return `📍 ${loc}${c ? `, ${c}` : ''}`;
   }, [targetUser.location, targetUser.country, targetUser.flagEmoji]);
 
   // POPIA Data Subject Rights Handlers
@@ -395,41 +279,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setIsUploadingAvatar(true);
     try {
       const updatedUser = await uploadAvatar(file);
-      onUpdateUser({
-        ...currentUser,
-        avatar: updatedUser.avatar || currentUser.avatar,
-      });
-      setAvatarToast('Profile photo updated successfully! 📸');
+      updateAuthUser(updatedUser);
+      const newAvatarUrl = updatedUser.avatar || updatedUser.avatar_url || targetUser.avatar;
+      onUpdateUser({ ...currentUser, avatar: newAvatarUrl });
+      setAvatarToast('Profile photo updated successfully!');
       setTimeout(() => setAvatarToast(null), 3000);
     } catch (err: any) {
-      console.warn('Avatar upload fallback to local preview:', err);
-      const localPreview = URL.createObjectURL(file);
-      onUpdateUser({
-        ...currentUser,
-        avatar: localPreview,
-      });
-      setAvatarToast('Profile photo updated locally.');
-      setTimeout(() => setAvatarToast(null), 3000);
+      console.error('Avatar upload error:', err);
+      setAvatarToast(err?.message || 'Failed to upload profile photo. Please try again.');
+      setTimeout(() => setAvatarToast(null), 4000);
     } finally {
       setIsUploadingAvatar(false);
-      if (avatarInputRef.current) {
-        avatarInputRef.current.value = '';
-      }
+      e.target.value = '';
     }
-  };
-
-  const handleSaveProfile = (e: React.FormEvent) => {
-    e.preventDefault();
-    onUpdateUser({
-      ...currentUser,
-      name,
-      title,
-      bio,
-      hourlyRate,
-      availability,
-      skills: skills.split(',').map(s => s.trim()).filter(Boolean)
-    });
-    setIsEditing(false);
   };
 
   // Submit a client review
@@ -505,14 +367,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setTimeout(() => setBookingConfirmedToast(null), 4000);
   };
 
-  // Impactful stats
-  const calculatedRating = targetUser.rating || 4.95;
-  const calculatedReviewsCount = reviewsList.length > 0 ? reviewsList.length : (targetUser.reviewsCount || 38);
-  const calculatedJobsCompleted = targetUser.jobsCompleted || 34;
-  const calculatedExperience = targetUser.yearsOfExperience || '5+ years';
-  const calculatedResponseTime = targetUser.responseTime || '< 1 hour';
-  const userHourlyRate = targetUser.hourlyRate || '$65/hr';
-  const isTopRatedPro = calculatedRating >= 4.5 || targetUser.isTopRated;
+  // Dynamic stats calculation (defaults to 0 / empty for new users)
+  const calculatedReviewsCount = reviewsList.length || (typeof targetUser.reviewsCount === 'number' ? targetUser.reviewsCount : 0);
+  const calculatedRating = reviewsList.length > 0
+    ? reviewsList.reduce((sum, r) => sum + r.rating, 0) / reviewsList.length
+    : (typeof targetUser.rating === 'number' ? targetUser.rating : 0);
+  const calculatedJobsCompleted = typeof targetUser.jobsCompleted === 'number' ? targetUser.jobsCompleted : 0;
+  const calculatedExperience = (targetUser.yearsOfExperience || '').trim() || 'New';
+  const calculatedResponseTime = (targetUser.responseTime || '').trim() || 'N/A';
+  const userHourlyRate = (targetUser.hourlyRate || '').trim();
+  const displayTitle = (targetUser.title || targetUser.primarySkill || '').trim();
+  const displayBio = (targetUser.bio || '').trim();
+  const userSkills = Array.isArray(targetUser.skills) ? targetUser.skills.filter(Boolean) : [];
+  const isVerifiedPro = Boolean(targetUser.verified);
+  const isTopRatedPro = Boolean(targetUser.isTopRated && calculatedReviewsCount > 0 && calculatedRating >= 4.8);
+  const hasIncompleteProfile = isOwnProfile && (!displayTitle || !displayBio || !userHourlyRate || !targetUser.location || userSkills.length === 0);
+
+  const isSafeAvatarUrl = (url?: string) => {
+    if (!url) return false;
+    return /^(https?:\/\/|\/|data:image\/)/i.test(url.trim());
+  };
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-12">
@@ -533,6 +407,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </div>
       )}
 
+      {/* Friendly Profile Completion Prompt for New Users */}
+      {hasIncompleteProfile && !isLoadingProfile && (
+        <div className="bg-emerald-950/70 border border-emerald-500/30 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-lg">
+          <div className="space-y-0.5">
+            <p className="text-xs font-black text-emerald-300 uppercase tracking-wider">
+              Complete your profile
+            </p>
+            <p className="text-xs text-slate-300">
+              Add your title, bio, hourly rate, and skills so clients can find and hire you on SkillHub ZA.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsEditing(true)}
+            className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs rounded-xl transition shrink-0 cursor-pointer"
+          >
+            Complete Profile
+          </button>
+        </div>
+      )}
+
       {/* Back Banner when viewing someone else's profile */}
       {!isOwnProfile && (
         <div className="flex items-center justify-between bg-[#1e1e1e] border border-neutral-800 p-4 rounded-3xl shadow-xl">
@@ -544,7 +439,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             <span>Back to My Profile</span>
           </button>
           <div className="text-xs font-bold text-neutral-300 flex items-center gap-1.5">
-            <span>Viewing Verified Profile:</span>
+            <span>Viewing Profile:</span>
             <span className="text-emerald-400 font-extrabold">{targetUser.name}</span>
           </div>
         </div>
@@ -555,6 +450,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {/* Banner with modern mesh gradient */}
         <div className="h-36 bg-gradient-to-r from-emerald-600 via-teal-700 to-slate-900 relative">
           <div className="absolute inset-0 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:16px_16px] opacity-10" />
+          {isLoadingProfile && (
+            <div className="absolute top-3 right-4 px-3 py-1 rounded-full bg-slate-950/60 text-white text-[11px] font-bold flex items-center gap-1.5">
+              <RefreshCw className="w-3 h-3 animate-spin text-emerald-400" />
+              <span>Syncing profile...</span>
+            </div>
+          )}
         </div>
 
         <div className="p-6 pt-0 relative">
@@ -567,11 +468,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               onClick={() => isOwnProfile && !isUploadingAvatar && avatarInputRef.current?.click()}
               title={isOwnProfile ? 'Click to change avatar photo' : undefined}
             >
-              <img
-                src={targetUser.avatar}
-                alt={targetUser.name}
-                className="w-28 h-28 rounded-3xl object-cover border-4 border-white shadow-xl bg-white ring-2 ring-emerald-500/20 group-hover:brightness-95 transition-all"
-              />
+              {isSafeAvatarUrl(targetUser.avatar) ? (
+                <img
+                  src={targetUser.avatar}
+                  alt={targetUser.name}
+                  className="w-28 h-28 rounded-3xl object-cover border-4 border-white shadow-xl bg-white ring-2 ring-emerald-500/20 group-hover:brightness-95 transition-all"
+                />
+              ) : (
+                <div className="w-28 h-28 rounded-3xl border-4 border-white shadow-xl bg-emerald-600 text-white font-black text-3xl flex items-center justify-center ring-2 ring-emerald-500/20 group-hover:brightness-95 transition-all select-none">
+                  {(targetUser.name || 'U').trim().charAt(0).toUpperCase()}
+                </div>
+              )}
 
               {isOwnProfile && (
                 <div className="absolute inset-0 bg-slate-950/60 rounded-3xl flex flex-col items-center justify-center opacity-0 group-hover:opacity-100 transition-all backdrop-blur-[1px]">
@@ -599,15 +506,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               )}
             </div>
 
-            {/* Action Buttons: Hire Me (Primary Green), Message (Secondary), Bookmark */}
+            {/* Action Buttons */}
             <div className="flex items-center gap-2.5 flex-wrap self-end sm:self-auto w-full sm:w-auto justify-end">
               {isOwnProfile ? (
                 <button
-                  onClick={() => setIsEditing(!isEditing)}
-                  className="flex items-center gap-1.5 px-4 py-2.5 border border-slate-300 rounded-xl font-bold text-xs text-slate-700 hover:bg-slate-50 transition-all cursor-pointer"
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="flex items-center gap-1.5 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-xs transition-all cursor-pointer"
                 >
-                  <Edit3 className="w-3.5 h-3.5 text-slate-600" />
-                  <span>{isEditing ? 'Cancel Editing' : 'Edit Profile'}</span>
+                  <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Edit Profile</span>
                 </button>
               ) : (
                 <>
@@ -648,228 +556,201 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
 
-          {/* Name, Verification Badges, Title, Location & Hourly Rate */}
-          {isEditing ? (
-            <form onSubmit={handleSaveProfile} className="space-y-3 bg-slate-50 p-5 rounded-2xl border border-slate-200 mb-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Primary Role / Title</label>
-                  <input
-                    type="text"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="e.g. Lead FullStack Engineer"
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Hourly Rate</label>
-                  <input
-                    type="text"
-                    value={hourlyRate}
-                    onChange={(e) => setHourlyRate(e.target.value)}
-                    placeholder="e.g. $75/hr"
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Availability Status</label>
-                  <select
-                    value={availability}
-                    onChange={(e) => setAvailability(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                  >
-                    <option value="Available Now">Available Now</option>
-                    <option value="Available in 1 week">Available in 1 week</option>
-                    <option value="Available in 2 weeks">Available in 2 weeks</option>
-                    <option value="Booked (Inquire for dates)">Booked (Inquire for dates)</option>
-                  </select>
-                </div>
-              </div>
-
+          <div className="space-y-3">
+            {/* Header Title & Badges */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Professional Bio & Overview</label>
-                <textarea
-                  rows={3}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl p-3 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                />
-              </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h1 className="text-2xl font-black text-slate-900 leading-tight">
+                    {targetUser.name}
+                  </h1>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1">Skills (comma separated)</label>
-                <input
-                  type="text"
-                  value={skills}
-                  onChange={(e) => setSkills(e.target.value)}
-                  className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500/30"
-                />
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl shadow-xs transition"
-                >
-                  Save Profile Changes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setIsEditing(false)}
-                  className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-xl transition"
-                >
-                  Cancel
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div className="space-y-3">
-              {/* Header Title & Badges */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h1 className="text-2xl font-black text-slate-900 leading-tight">
-                      {targetUser.name}
-                    </h1>
-
-                    {/* Prominent Verified Badge */}
+                  {isVerifiedPro && (
                     <span className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-800 bg-emerald-50 border border-emerald-200/90 px-2.5 py-0.5 rounded-lg shadow-2xs">
                       <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                       Verified Pro
                     </span>
+                  )}
 
-                    {/* Prominent Top Rated Badge if rating >= 4.5 */}
-                    {isTopRatedPro && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-black text-amber-900 bg-amber-50 border border-amber-200/90 px-2.5 py-0.5 rounded-lg shadow-2xs">
-                        <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
-                        Top Rated
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Primary Role / Title */}
-                  <p className="text-sm font-extrabold text-slate-700 mt-1">
-                    {targetUser.title || targetUser.primarySkill || 'Full-Stack Software Engineer & Solutions Architect'}
-                  </p>
+                  {isTopRatedPro && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-black text-amber-900 bg-amber-50 border border-amber-200/90 px-2.5 py-0.5 rounded-lg shadow-2xs">
+                      <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-400" />
+                      Top Rated
+                    </span>
+                  )}
                 </div>
 
-                {/* Prominent Hourly Rate Display */}
-                <div className="bg-slate-50 border border-slate-200/90 rounded-2xl px-4 py-2.5 text-right shrink-0">
-                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
-                    Starting at
-                  </span>
+                {/* Primary Role / Title */}
+                {displayTitle ? (
+                  <p className="text-sm font-extrabold text-slate-700 mt-1">
+                    {displayTitle}
+                  </p>
+                ) : isOwnProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    className="text-xs font-bold text-emerald-700 hover:text-emerald-600 hover:underline mt-1 cursor-pointer"
+                  >
+                    + Add your professional title
+                  </button>
+                ) : (
+                  <p className="text-xs font-medium text-slate-400 mt-1">
+                    Professional title not set
+                  </p>
+                )}
+              </div>
+
+              {/* Hourly Rate Display */}
+              <div className="bg-slate-50 border border-slate-200/90 rounded-2xl px-4 py-2.5 text-right shrink-0">
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block">
+                  Hourly Rate
+                </span>
+                {userHourlyRate ? (
                   <div className="text-lg font-black text-slate-900 leading-tight">
                     {userHourlyRate}
                   </div>
-                </div>
+                ) : isOwnProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    Set rate
+                  </button>
+                ) : (
+                  <div className="text-xs font-bold text-slate-400 leading-tight">
+                    Not set
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Location & Availability Indicator */}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 font-semibold pt-0.5">
+              <div className="flex items-center gap-1 text-slate-700">
+                <span>{formattedLocation}</span>
               </div>
 
-              {/* Location & Availability Indicator */}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 font-semibold pt-0.5">
-                <div className="flex items-center gap-1 text-slate-700">
-                  <span>{formattedLocation}</span>
-                </div>
+              <span className="text-slate-300" aria-hidden="true">·</span>
 
-                <span className="text-slate-300" aria-hidden="true">·</span>
-
-                {/* Availability status with pulsating green dot */}
-                <div className="flex items-center gap-1.5 text-emerald-700 font-bold">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-                  </span>
-                  <span>{targetUser.availability || 'Available Now'}</span>
-                </div>
-
-                <span className="text-slate-300" aria-hidden="true">·</span>
-
-                <div className="flex items-center gap-1 text-slate-500">
-                  <span>{targetUser.handle}</span>
-                </div>
+              {/* Availability status */}
+              <div className="flex items-center gap-1.5 text-emerald-700 font-bold">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                </span>
+                <span>{targetUser.availability || 'Available Now'}</span>
               </div>
 
-              {/* Bio Summary */}
-              {targetUser.bio && (
-                <p className="text-xs text-slate-700 leading-relaxed font-medium max-w-3xl pt-1">
-                  {targetUser.bio}
+              {targetUser.handle && (
+                <>
+                  <span className="text-slate-300" aria-hidden="true">·</span>
+                  <div className="flex items-center gap-1 text-slate-500">
+                    <span>{targetUser.handle}</span>
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Bio Summary */}
+            {displayBio ? (
+              <p className="text-xs text-slate-700 leading-relaxed font-medium max-w-3xl pt-1">
+                {displayBio}
+              </p>
+            ) : (
+              <div className="pt-1 flex items-center gap-2 flex-wrap">
+                <p className="text-xs text-slate-400 italic">
+                  {isOwnProfile
+                    ? 'No bio added yet. Tell clients about your experience and services.'
+                    : 'This user has not added a bio yet.'}
                 </p>
-              )}
+                {isOwnProfile && (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
+                  >
+                    Add bio
+                  </button>
+                )}
+              </div>
+            )}
 
-              {/* Skills Tags */}
-              {targetUser.skills && targetUser.skills.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {targetUser.skills.map(sk => (
-                    <span
-                      key={sk}
-                      className="text-[11px] font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200/60"
-                    >
-                      {sk}
-                    </span>
-                  ))}
+            {/* Skills Tags */}
+            {userSkills.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {userSkills.map(sk => (
+                  <span
+                    key={sk}
+                    className="text-[11px] font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg border border-slate-200/60"
+                  >
+                    {sk}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <div className="pt-1 flex items-center gap-2">
+                {isOwnProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditing(true)}
+                    className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
+                  >
+                    <span>+ Add your skills</span>
+                  </button>
+                ) : (
+                  <span className="text-xs text-slate-400">No skills listed yet</span>
+                )}
+              </div>
+            )}
+
+            {/* 1. Credibility & Dynamic Stats */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 mt-2 border-t border-slate-100">
+              
+              {/* Jobs Completed */}
+              <div className="p-3 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-center">
+                <div className="text-lg font-black text-slate-900 leading-tight">
+                  {calculatedJobsCompleted}
                 </div>
-              )}
-
-              {/* 2. Impactful Stats (Replaced empty stats) */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-4 mt-2 border-t border-slate-100">
-                
-                {/* Jobs Completed */}
-                <div className="p-3 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-center">
-                  <div className="text-lg font-black text-slate-900 leading-tight">
-                    {calculatedJobsCompleted}
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
-                    Jobs Completed
-                  </div>
+                <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
+                  Jobs Completed
                 </div>
+              </div>
 
-                {/* Years of Experience */}
-                <div className="p-3 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-center">
-                  <div className="text-lg font-black text-slate-900 leading-tight">
-                    {calculatedExperience}
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
-                    Experience
-                  </div>
+              {/* Years of Experience */}
+              <div className="p-3 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-center">
+                <div className="text-lg font-black text-slate-900 leading-tight">
+                  {calculatedExperience}
                 </div>
-
-                {/* Response Time */}
-                <div className="p-3 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-center">
-                  <div className="text-lg font-black text-slate-900 leading-tight">
-                    {calculatedResponseTime}
-                  </div>
-                  <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
-                    Response Time
-                  </div>
+                <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
+                  Experience
                 </div>
+              </div>
 
-                {/* Rating & Total Reviews */}
-                <div className="p-3 bg-emerald-50/50 rounded-2xl border border-emerald-100 text-center">
-                  <div className="text-lg font-black text-emerald-900 leading-tight flex items-center justify-center gap-1">
-                    <Star className="w-4 h-4 fill-amber-400 text-amber-500" />
-                    <span>{calculatedRating.toFixed(2)}</span>
-                  </div>
-                  <div className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider mt-0.5">
-                    {calculatedReviewsCount} Client Reviews
-                  </div>
+              {/* Response Time */}
+              <div className="p-3 bg-slate-50/80 rounded-2xl border border-slate-200/80 text-center">
+                <div className="text-lg font-black text-slate-900 leading-tight">
+                  {calculatedResponseTime}
                 </div>
+                <div className="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">
+                  Response Time
+                </div>
+              </div>
 
+              {/* Rating & Total Reviews */}
+              <div className="p-3 bg-emerald-50/50 rounded-2xl border border-emerald-100 text-center">
+                <div className="text-lg font-black text-emerald-900 leading-tight flex items-center justify-center gap-1">
+                  <Star className={`w-4 h-4 ${calculatedReviewsCount > 0 ? 'fill-amber-400 text-amber-500' : 'text-slate-300'}`} />
+                  <span>{calculatedReviewsCount > 0 ? calculatedRating.toFixed(2) : '0.0'}</span>
+                </div>
+                <div className="text-[10px] text-emerald-800 font-bold uppercase tracking-wider mt-0.5">
+                  {calculatedReviewsCount} Client Reviews
+                </div>
               </div>
 
             </div>
-          )}
+
+          </div>
         </div>
 
         {/* Profile Navigation Tabs */}
@@ -992,7 +873,6 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
             <PortfolioGrid
               items={portfolioList}
-              availableSkills={targetUser.skills}
               isOwnProfile={isOwnProfile}
               onAddItem={() => setIsAddPortfolioOpen(true)}
             />
@@ -1024,16 +904,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
+              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
                 <p className="text-xs text-slate-500 font-semibold">
-                  No packaged services currently listed for this professional.
+                  No packaged services currently listed.
                 </p>
-                <button
-                  onClick={() => setIsHireModalOpen(true)}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl"
-                >
-                  Request a Custom Quote
-                </button>
+                {isOwnProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigateView('services')}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer"
+                  >
+                    List a Service
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsHireModalOpen(true)}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl cursor-pointer"
+                  >
+                    Request a Custom Quote
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1058,13 +949,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </div>
 
               {/* "Write a Review" Button */}
-              <button
-                onClick={() => setIsWriteReviewOpen(true)}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <Star className="w-3.5 h-3.5 text-amber-400" />
-                <span>Write a Review</span>
-              </button>
+              {!isOwnProfile && (
+                <button
+                  onClick={() => setIsWriteReviewOpen(true)}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Star className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Write a Review</span>
+                </button>
+              )}
             </div>
 
             {/* Reviews List */}
@@ -1075,16 +968,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 ))}
               </div>
             ) : (
-              <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
+              <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-2">
                 <p className="text-xs text-slate-500 font-semibold">
-                  No client reviews yet for this professional.
+                  No client reviews yet.
                 </p>
-                <button
-                  onClick={() => setIsWriteReviewOpen(true)}
-                  className="text-xs font-bold text-emerald-600 hover:underline"
-                >
-                  Be the first client to submit a verified review
-                </button>
+                {!isOwnProfile && (
+                  <button
+                    onClick={() => setIsWriteReviewOpen(true)}
+                    className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
+                  >
+                    Be the first client to submit a verified review
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -1098,7 +993,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <div key={post.id} className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-2xs space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-3">
-                      <img src={post.authorAvatar} alt="" className="w-9 h-9 rounded-full object-cover ring-2 ring-emerald-500/20" />
+                      {isSafeAvatarUrl(post.authorAvatar) ? (
+                        <img src={post.authorAvatar} alt={post.authorName} className="w-9 h-9 rounded-full object-cover ring-2 ring-emerald-500/20" />
+                      ) : (
+                        <div className="w-9 h-9 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center ring-2 ring-emerald-500/20">
+                          {(post.authorName || 'U').trim().charAt(0).toUpperCase()}
+                        </div>
+                      )}
                       <div>
                         <span className="font-extrabold text-xs text-slate-900 block">{post.authorName}</span>
                         <span className="text-[10px] text-slate-500 font-medium">{post.createdAt}</span>
@@ -1275,12 +1176,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     Agreed Terms
                   </span>
                   <span className="text-xs font-semibold text-slate-800">
-                    {bookingService ? bookingService.title : `Hourly Rate: Starting at ${userHourlyRate}`}
+                    {bookingService ? bookingService.title : (userHourlyRate ? `Hourly Rate: Starting at ${userHourlyRate}` : 'Custom Project Engagement')}
                   </span>
                 </div>
                 <div className="text-right">
                   <span className="text-base font-black text-emerald-950">
-                    {bookingService ? bookingService.price : userHourlyRate}
+                    {bookingService ? bookingService.price : (userHourlyRate || 'Custom Quote')}
                   </span>
                   <span className="text-[10px] text-emerald-700 block font-semibold">
                     Held in Escrow
@@ -1631,6 +1532,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Edit Profile Modal (PATCH /api/users/me/) */}
+      <EditProfileModal
+        isOpen={isEditing}
+        onClose={() => setIsEditing(false)}
+        user={targetUser}
+        onSuccess={(updatedUser) => {
+          onUpdateUser(updatedUser);
+          setBookingConfirmedToast('Profile updated successfully!');
+          setTimeout(() => setBookingConfirmedToast(null), 3000);
+        }}
+      />
 
     </div>
   );

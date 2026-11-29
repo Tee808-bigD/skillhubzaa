@@ -18,6 +18,8 @@ interface AuthContextType {
   register: (payload: RegisterPayload, rememberMe?: boolean) => Promise<UserSummary>;
   logout: () => Promise<void>;
   refreshToken: () => Promise<string | null>;
+  updateUser: (updatedUser: UserSummary) => void;
+  refreshUser: () => Promise<UserSummary | null>;
   idleTimeoutOccurred: boolean;
   clearIdleWarning: () => void;
 }
@@ -26,8 +28,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<UserSummary | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const raw = localStorage.getItem('skillhub_user') || sessionStorage.getItem('skillhub_user');
+    if (typeof window === 'undefined' || !isUserLoggedIn()) return null;
+    const raw = sessionStorage.getItem('skillhub_user') || localStorage.getItem('skillhub_user');
     if (raw) {
       try {
         return JSON.parse(raw);
@@ -124,16 +126,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         id: `usr_${payload.username.toLowerCase().replace(/\s+/g, '_')}`,
         username: payload.username.trim(),
         email: payload.email.trim(),
+        first_name: payload.first_name || '',
+        last_name: payload.last_name || '',
         full_name: payload.full_name?.trim() || payload.username.trim(),
-        avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&auto=format&fit=crop&q=80',
-        location: 'Johannesburg, South Africa',
+        title: '',
+        bio: '',
+        avatar: null,
+        location: '',
         province: 'Gauteng',
-        skills: payload.role === 'mentor' ? ['Youth Mentorship', 'Career Strategy'] : ['Trades & Technology', 'Digital Skills'],
-        is_creator: true,
+        skills: [],
+        is_creator: false,
         role: payload.role || 'youth',
-        verified: true,
-        seta_verified: true,
-        badge: payload.role === 'mentor' ? 'Verified Mentor' : 'Verified Youth Member',
+        verified: false,
+        is_verified: false,
+        seta_verified: false,
+        badge: '',
+        rating: 0,
+        hourly_rate: null,
+        jobs_completed: 0,
+        reviews_count: 0,
       };
       setUser(userObj);
       setIdleTimeoutOccurred(false);
@@ -157,6 +168,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return await apiRefreshToken();
   };
 
+  const updateUser = useCallback((updatedUser: UserSummary) => {
+    setUser(updatedUser);
+    if (typeof window !== 'undefined') {
+      const rememberMe = localStorage.getItem('skillhub_remember_me') === 'true';
+      const storage = rememberMe ? localStorage : sessionStorage;
+      storage.setItem('skillhub_user', JSON.stringify(updatedUser));
+    }
+  }, []);
+
+  const refreshUser = useCallback(async (): Promise<UserSummary | null> => {
+    try {
+      const profile = await getCurrentUser();
+      setUser(profile);
+      return profile;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const clearIdleWarning = () => {
     setIdleTimeoutOccurred(false);
   };
@@ -171,6 +201,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         register,
         logout,
         refreshToken,
+        updateUser,
+        refreshUser,
         idleTimeoutOccurred,
         clearIdleWarning,
       }}

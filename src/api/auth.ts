@@ -1,108 +1,126 @@
 import apiClient, { 
   setTokens, 
   clearTokens, 
-  getAccessToken, 
   getRefreshToken, 
-  API_BASE_URL,
   extractDjangoErrorMessage
 } from './client';
-import { TokenResponse, UserSummary, RegisterPayload } from './types';
-import axios from 'axios';
+import { TokenResponse, UserSummary, RegisterPayload, UpdateProfilePayload } from './types';
+import { User, SouthAfricanProvince } from '../types';
 
 export { extractDjangoErrorMessage };
+
+const persistUserSummary = (user: UserSummary): void => {
+  if (typeof window === 'undefined') return;
+  const rememberMe = localStorage.getItem('skillhub_remember_me') === 'true';
+  const storage = rememberMe ? localStorage : sessionStorage;
+  storage.setItem('skillhub_user', JSON.stringify(user));
+};
+
+export const formatHourlyRateDisplay = (rate: number | string | null | undefined): string => {
+  if (rate === null || rate === undefined || rate === '') return '';
+  if (typeof rate === 'number') {
+    return Number.isFinite(rate) && rate > 0 ? `$${rate}/hr` : '';
+  }
+  const trimmed = String(rate).trim();
+  if (!trimmed) return '';
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return num > 0 ? `$${num}/hr` : '';
+  }
+  return trimmed;
+};
+
+export const mapUserSummaryToUser = (userSummary: UserSummary, previousUser?: Partial<User>): User => {
+  const displayName = (userSummary.full_name || userSummary.name || userSummary.username || '').trim();
+  const numericRating = typeof userSummary.rating === 'number'
+    ? userSummary.rating
+    : Number(userSummary.rating || 0);
+
+  return {
+    id: String(userSummary.id || ''),
+    username: userSummary.username || '',
+    name: displayName || 'SkillHub Member',
+    handle: userSummary.username ? `@${userSummary.username}` : '',
+    email: userSummary.email || '',
+    avatar: userSummary.avatar || userSummary.avatar_url || '',
+    bio: userSummary.bio || '',
+    location: userSummary.location || '',
+    country: userSummary.country || '',
+    province: (userSummary.province as SouthAfricanProvince) || 'Gauteng',
+    verified: Boolean(userSummary.is_verified ?? userSummary.verified ?? false),
+    setaVerified: Boolean(userSummary.seta_verified ?? false),
+    rating: Number.isFinite(numericRating) ? numericRating : 0,
+    reviewsCount: typeof userSummary.reviews_count === 'number' ? userSummary.reviews_count : 0,
+    isTopRated: Boolean(userSummary.reviews_count && numericRating >= 4.8),
+    primarySkill: userSummary.title || '',
+    title: userSummary.title || '',
+    hourlyRate: formatHourlyRateDisplay(userSummary.hourly_rate),
+    role: userSummary.role || 'youth',
+    skills: Array.isArray(userSummary.skills) ? userSummary.skills : [],
+    educationLevel: previousUser?.educationLevel || '',
+    matricYear: previousUser?.matricYear,
+    badge: userSummary.badge || '',
+    enrolledCourseIds: previousUser?.enrolledCourseIds || [],
+    savedExternalCourseIds: previousUser?.savedExternalCourseIds || [],
+    savedLearnershipIds: previousUser?.savedLearnershipIds || [],
+    savedServiceIds: previousUser?.savedServiceIds || [],
+    savedResourceIds: previousUser?.savedResourceIds || [],
+    certificatesCount: previousUser?.certificatesCount || 0,
+    jobsCompleted: typeof userSummary.jobs_completed === 'number' ? userSummary.jobs_completed : 0,
+    yearsOfExperience: userSummary.years_of_experience || '',
+    responseTime: userSummary.response_time || '',
+    availability: userSummary.availability || 'Available Now',
+  };
+};
 
 /**
  * Login via Django SimpleJWT (/api/token/)
  * Accepts username & password, stores access and refresh tokens, and returns user info.
- * Honors `rememberMe`:
- * - If true: tokens persist across sessions in localStorage.
- * - If false: tokens stay in-memory / sessionStorage and are cleared when tab closes.
  */
 export const login = async (
   username: string,
   password: string,
   rememberMe = true
 ): Promise<{ access: string; refresh: string; user?: UserSummary }> => {
-  try {
-    const response = await apiClient.post<TokenResponse>('token/', {
-      username: username.trim(),
-      password: password.trim(),
-    });
+  const response = await apiClient.post<TokenResponse>('token/', {
+    username: username.trim(),
+    password: password.trim(),
+  });
 
-    const { access, refresh } = response.data;
-    let user = response.data.user;
-    setTokens(access, refresh, rememberMe);
+  const { access, refresh, user } = response.data;
+  setTokens(access, refresh, rememberMe);
 
-    // If backend uses standard SimpleJWT without custom serializer,
-    // fetch the user profile from /api/users/me/ using the access token.
-    if (!user) {
-      try {
-        const meResponse = await apiClient.get<UserSummary>('users/me/', {
-          headers: { Authorization: `Bearer ${access}` },
-        });
-        user = meResponse.data;
-      } catch (profileErr) {
-        console.warn('Could not fetch user profile from /api/users/me/:', profileErr);
-        user = {
-          id: `usr_${username.toLowerCase()}`,
-          username: username.trim(),
-          email: `${username.trim().toLowerCase()}@skillhub.za`,
-          full_name: username.trim(),
-          avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-          location: 'Johannesburg, South Africa',
-          province: 'Gauteng',
-          skills: ['Django', 'React'],
-          is_creator: true,
-          role: 'youth',
-          verified: true,
-          seta_verified: true,
-        };
-      }
-    }
-
-    if (user && typeof window !== 'undefined') {
-      const storage = rememberMe ? localStorage : sessionStorage;
-      storage.setItem('skillhub_user', JSON.stringify(user));
-    }
-
-    return { access, refresh, user };
-  } catch (err: any) {
-    console.error('Login error:', err);
-    throw err;
+  if (user) {
+    const storage = rememberMe ? localStorage : sessionStorage;
+    storage.setItem('skillhub_user', JSON.stringify(user));
   }
+
+  return { access, refresh, user };
 };
 
 /**
  * User Registration (/api/auth/register/)
- * Registers user with password confirmation, role selection, and returns authenticated session.
  */
 export const register = async (
   payload: RegisterPayload,
   rememberMe = true
 ): Promise<{ access: string; refresh: string; user?: UserSummary }> => {
-  try {
-    console.log('[Auth API] Submitting registration payload to Django /api/auth/register/:', payload);
-    const response = await apiClient.post<{
-      user: UserSummary;
-      access: string;
-      refresh: string;
-      detail?: string;
-    }>('auth/register/', payload);
+  const response = await apiClient.post<{
+    user: UserSummary;
+    access: string;
+    refresh: string;
+    detail?: string;
+  }>('auth/register/', payload);
 
-    console.log('[Auth API] Registration succeeded! Response from Django:', response.data);
-    const { access, refresh, user } = response.data;
-    setTokens(access, refresh, rememberMe);
+  const { access, refresh, user } = response.data;
+  setTokens(access, refresh, rememberMe);
 
-    if (user && typeof window !== 'undefined') {
-      const storage = rememberMe ? localStorage : sessionStorage;
-      storage.setItem('skillhub_user', JSON.stringify(user));
-    }
-
-    return { access, refresh, user };
-  } catch (err: any) {
-    console.error('[Auth API] Registration failed. Django response data:', err.response?.data);
-    throw err;
+  if (user) {
+    const storage = rememberMe ? localStorage : sessionStorage;
+    storage.setItem('skillhub_user', JSON.stringify(user));
   }
+
+  return { access, refresh, user };
 };
 
 /**
@@ -130,34 +148,41 @@ export const refreshToken = async (): Promise<string | null> => {
  */
 export const getCurrentUser = async (): Promise<UserSummary> => {
   const response = await apiClient.get<UserSummary>('users/me/');
-  if (response.data && typeof window !== 'undefined') {
-    const rememberMe = localStorage.getItem('skillhub_remember_me') === 'true';
-    const storage = rememberMe ? localStorage : sessionStorage;
-    storage.setItem('skillhub_user', JSON.stringify(response.data));
+  if (response.data) {
+    persistUserSummary(response.data);
   }
   return response.data;
 };
 
 /**
- * Upload and update current user avatar via Django REST API
+ * Update current authenticated user profile via PATCH /api/users/me/
  */
-export const uploadAvatar = async (file: File): Promise<UserSummary> => {
-  const formData = new FormData();
-  formData.append('avatar', file);
-
-  let response;
-  try {
-    response = await apiClient.patch<UserSummary>('users/upload_avatar/', formData);
-  } catch (err) {
-    response = await apiClient.patch<UserSummary>('users/avatar/', formData);
-  }
-
-  if (response.data && typeof window !== 'undefined') {
-    const rememberMe = localStorage.getItem('skillhub_remember_me') === 'true';
-    const storage = rememberMe ? localStorage : sessionStorage;
-    storage.setItem('skillhub_user', JSON.stringify(response.data));
+export const updateCurrentUserProfile = async (
+  payload: UpdateProfilePayload
+): Promise<UserSummary> => {
+  const response = await apiClient.patch<UserSummary>('users/me/', payload);
+  if (response.data) {
+    persistUserSummary(response.data);
   }
   return response.data;
+};
+
+/**
+ * Upload and update current user avatar via pre-signed cloud storage URL
+ * followed by PATCH /api/users/me/ persistence.
+ */
+export const uploadAvatar = async (file: File): Promise<UserSummary> => {
+  const { uploadMediaFile } = await import('./media');
+  const uploaded = await uploadMediaFile(file, {
+    folder: 'avatars',
+    allowImages: true,
+    allowVideos: false,
+    maxSizeMB: 10,
+  });
+  return updateCurrentUserProfile({
+    avatar_url: uploaded.fileUrl,
+    avatar: uploaded.fileUrl,
+  });
 };
 
 /**

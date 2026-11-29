@@ -17,6 +17,10 @@ from .models import (
     DMCARequest,
     ExternalCourse,
     SavedCourse,
+    Job,
+    JobApplication,
+    Notification,
+    Review,
 )
 
 
@@ -387,4 +391,32 @@ class SavedCourseAdmin(admin.ModelAdmin):
     list_filter = ('saved_at',)
     search_fields = ('user__username', 'course__title', 'course__provider_name')
     raw_id_fields = ('user', 'course')
+
+
+@admin.register(Job)
+class JobAdmin(admin.ModelAdmin):
+    list_display = ('id', 'title', 'client', 'freelancer', 'amount', 'status', 'created_at')
+    list_filter = ('status', 'created_at')
+    search_fields = ('title', 'client__username', 'freelancer__username')
+
+
+@admin.register(JobApplication)
+class JobApplicationAdmin(admin.ModelAdmin):
+    list_display = ('id', 'opportunity_title', 'applicant', 'employer', 'status', 'created_at')
+    list_filter = ('status', 'created_at')
+    search_fields = ('opportunity_title', 'applicant__username', 'employer__username')
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = ('id', 'recipient', 'notification_type', 'title', 'is_read', 'created_at')
+    list_filter = ('notification_type', 'is_read', 'created_at')
+    search_fields = ('recipient__username', 'title', 'message')
+
+
+@admin.register(Review)
+class ReviewAdmin(admin.ModelAdmin):
+    list_display = ('id', 'reviewer', 'reviewee', 'rating', 'project_title', 'created_at')
+    list_filter = ('rating', 'created_at')
+    search_fields = ('reviewer__username', 'reviewee__username', 'project_title')
 

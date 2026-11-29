@@ -10,6 +10,7 @@ from .views import (
     ReelViewSet,
     MessageViewSet,
     ChatRoomViewSet,
+    ConversationViewSet,
     AvatarUpdateView,
     RegisterView,
     LogoutView,
@@ -23,7 +24,14 @@ from .views import (
     SavedCourseViewSet,
     MapPinsListView,
     BusinessLocationUpdateView,
-    health_view,
+    HealthCheckView,
+    PresignedUploadView,
+    LocalMediaUploadView,
+    NotificationViewSet,
+    JobViewSet,
+    JobApplicationViewSet,
+    LiveSessionViewSet,
+    AICareerCoachViewSet,
 )
 
 router = DefaultRouter()
@@ -36,11 +44,23 @@ router.register(r'services', ServiceViewSet, basename='service')
 router.register(r'reels', ReelViewSet, basename='reel')
 router.register(r'messages', MessageViewSet, basename='message')
 router.register(r'rooms', ChatRoomViewSet, basename='chatroom')
+router.register(r'conversations', ConversationViewSet, basename='conversation')
 router.register(r'reports', ReportViewSet, basename='report')
 router.register(r'courses', ExternalCourseViewSet, basename='external-course')
 router.register(r'saved-courses', SavedCourseViewSet, basename='saved-course')
+router.register(r'notifications', NotificationViewSet, basename='notification')
+router.register(r'jobs', JobViewSet, basename='job')
+router.register(r'job-applications', JobApplicationViewSet, basename='job-application')
+router.register(r'live-sessions', LiveSessionViewSet, basename='live-session')
+router.register(r'ai/career-coach', AICareerCoachViewSet, basename='ai-career-coach')
 
 urlpatterns = [
+    # Observability / Health Check
+    path('health/', HealthCheckView.as_view(), name='core-health-check'),
+    # Direct Media Uploads (Cloudflare R2 / AWS S3 Pre-Signed URLs)
+    path('media/presign/', PresignedUploadView.as_view(), name='core-media-presign'),
+    path('uploads/presign/', PresignedUploadView.as_view(), name='core-uploads-presign'),
+    path('media/local-upload/', LocalMediaUploadView.as_view(), name='core-local-media-upload'),
     # POPIA Compliance & Consent Endpoints
     path('auth/register/', RegisterView.as_view(), name='core-auth-register'),
     path('auth/logout/', LogoutView.as_view(), name='core-auth-logout'),
@@ -56,6 +76,5 @@ urlpatterns = [
     path('users/business-location/', BusinessLocationUpdateView.as_view(), name='core-business-location'),
     # Legal Documents (Terms, Privacy Policy, Community Guidelines)
     path('legal/<str:policy_type>/', LegalDocumentView.as_view(), name='core-legal-document'),
-    path('health/', health_view, name='core-health'),
     path('', include(router.urls)),
 ]

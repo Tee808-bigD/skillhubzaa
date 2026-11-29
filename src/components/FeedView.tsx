@@ -45,7 +45,8 @@ import {
   RefreshCw,
   Globe2,
   DollarSign,
-  Clock
+  Clock,
+  AlertCircle
 } from 'lucide-react';
 
 interface FeedViewProps {
@@ -70,6 +71,7 @@ interface FeedViewProps {
   onOpenLogin?: () => void;
   onOpenSignUp?: () => void;
   onSelectCategory?: (category: string) => void;
+  onPostJob?: (targetPro?: { id: string; name: string; title?: string } | null) => void;
 }
 
 export const FeedView: React.FC<FeedViewProps> = ({
@@ -93,7 +95,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
   isAuthenticated = false,
   onOpenLogin,
   onOpenSignUp,
-  onSelectCategory
+  onSelectCategory,
+  onPostJob
 }) => {
   const [composerText, setComposerText] = useState('');
   const [composerMediaUrl, setComposerMediaUrl] = useState('');
@@ -140,45 +143,40 @@ export const FeedView: React.FC<FeedViewProps> = ({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedEmbed, setCopiedEmbed] = useState(false);
 
-  // Django REST Framework Live Posts & API State
+  // Django REST Framework Live Posts & API State (no silent fallback to mock data)
   const [apiPosts, setApiPosts] = useState<SocialPost[]>([]);
-  const [isLoadingPosts, setIsLoadingPosts] = useState<boolean>(false);
+  const [isLoadingPosts, setIsLoadingPosts] = useState<boolean>(true);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
-  const [feedError, setFeedError] = useState<string | null>(null);
-  const [postsSource, setPostsSource] = useState<'django' | 'cached' | 'error'>('cached');
+  const [postsError, setPostsError] = useState<string | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
 
   const fetchPostsFromApi = async () => {
     setIsLoadingPosts(true);
+    setPostsError(null);
     try {
       const data = await getPosts();
-      if (Array.isArray(data)) {
-        const mapped: SocialPost[] = data.map((p: any) => ({
-          id: p.id,
-          authorId: p.author?.id || currentUser.id,
-          authorName: p.author?.full_name || p.author?.username || 'SkillHub Creator',
-          authorHandle: p.author?.username ? `@${p.author.username}` : '@creator',
-          authorAvatar: p.author?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-          authorLocation: p.author?.location || 'South Africa',
-          createdAt: p.created_at ? new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
-          content: p.content,
-          category: p.category,
-          hashtags: Array.isArray(p.hashtags) ? p.hashtags : [],
-          mediaType: p.media_type === 'video' ? 'video' : (p.media_url ? 'image' : undefined),
-          mediaUrl: p.media_url || p.video_url || undefined,
-          likesCount: p.likes_count || 0,
-          commentsCount: p.comments_count || (p.comments ? p.comments.length : 0),
-          sharesCount: 2,
-          isLiked: !!p.is_liked,
-        }));
-        setApiPosts(mapped);
-        setPostsSource('django');
-        setFeedError(null);
-      }
+      const mapped: SocialPost[] = (Array.isArray(data) ? data : []).map((p: any) => ({
+        id: p.id,
+        authorId: p.author?.id || currentUser.id,
+        authorName: p.author?.full_name || p.author?.username || 'SkillHub Creator',
+        authorHandle: p.author?.username ? `@${p.author.username}` : '@creator',
+        authorAvatar: p.author?.avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
+        authorLocation: p.author?.location || 'South Africa',
+        createdAt: p.created_at ? new Date(p.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Just now',
+        content: p.content,
+        category: p.category,
+        hashtags: Array.isArray(p.hashtags) ? p.hashtags : [],
+        mediaType: p.media_type === 'video' ? 'video' : (p.media_url ? 'image' : undefined),
+        mediaUrl: p.media_url || p.video_url || undefined,
+        likesCount: p.likes_count || 0,
+        commentsCount: p.comments_count || (p.comments ? p.comments.length : 0),
+        sharesCount: 2,
+        isLiked: !!p.is_liked,
+      }));
+      setApiPosts(mapped);
     } catch (err: any) {
-      // Do NOT substitute mock/local posts: a failed backend must be visible.
-      console.error('Failed to load posts from Django:', err);
-      setFeedError(extractDjangoErrorMessage(err));
-      setPostsSource('error');
+      const message = extractDjangoErrorMessage(err) || 'Could not load posts from the backend. Please retry.';
+      setPostsError(message);
     } finally {
       setIsLoadingPosts(false);
     }
@@ -329,6 +327,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
       : (composerMediaUrl.startsWith('data:video') || /\.(mp4|webm|mov)($|\?)/i.test(composerMediaUrl));
 
     setIsPublishing(true);
+    setPublishError(null);
     try {
       let created: any;
       if (selectedFile) {
@@ -379,17 +378,16 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
       setApiPosts(prev => [formattedPost, ...prev]);
       onAddPost(formattedPost);
-      showToast('Post & file uploaded to Django REST Framework! 🚀');
       setComposerText('');
       setComposerMediaUrl('');
       setComposerHashtags('');
       handleClearSelectedFile();
       setShowMediaInput(false);
+      showToast('Post published to backend! 🚀');
     } catch (err: any) {
-      // Surface the failure and keep the user's draft instead of faking a post.
-      console.error('Failed to publish post:', err);
-      showToast(`Could not publish: ${extractDjangoErrorMessage(err)} Your draft was kept.`);
-      throw err;
+      const message = extractDjangoErrorMessage(err) || 'Could not publish post. Please try again.';
+      setPublishError(message);
+      showToast('Failed to publish post — draft preserved.');
     } finally {
       setIsPublishing(false);
     }
@@ -412,6 +410,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
 
   const handleComposerSubmit = async (data: ComposerSubmitData) => {
     setIsPublishing(true);
+    setPublishError(null);
     try {
       let created: any;
       if (data.mediaFile) {
@@ -467,8 +466,9 @@ export const FeedView: React.FC<FeedViewProps> = ({
       onAddPost(formattedPost);
       showToast(data.postType === 'service_request' ? 'Service request published globally! 🚀' : 'Project showcased to global feed! 🌟');
     } catch (err: any) {
-      console.error('Failed to publish post:', err);
-      showToast(`Could not publish: ${extractDjangoErrorMessage(err)}`);
+      const message = extractDjangoErrorMessage(err) || 'Could not publish post. Please retry.';
+      setPublishError(message);
+      throw err;
     } finally {
       setIsPublishing(false);
     }
@@ -485,10 +485,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
           currentUser={currentUser}
           isAuthenticated={!!isAuthenticated}
           onHirePro={() => {
-            if (typeof window !== 'undefined') {
-              window.history.pushState({}, '', '/search');
-            }
-            onSelectView('search');
+            onSelectView('jobs_orders');
           }}
           onJoinAsPro={onOpenSignUp || (() => onSelectView('profile'))}
           onCompleteProfile={() => onSelectView('profile')}
@@ -567,33 +564,60 @@ export const FeedView: React.FC<FeedViewProps> = ({
           </button>
         </div>
 
+        {/* Publish Error Banner */}
+        {publishError && (
+          <div className="bg-rose-500/10 border border-rose-500/40 rounded-2xl p-4 flex items-start justify-between gap-3 text-xs text-rose-200">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-rose-300">Failed to publish post</p>
+                <p className="text-rose-200/80 mt-0.5">{publishError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPublishError(null)}
+              className="text-rose-300 hover:text-white p-1 cursor-pointer"
+              title="Dismiss error"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Feed Load Error Banner */}
+        {postsError && (
+          <div className="bg-rose-500/10 border border-rose-500/40 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-rose-200">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-rose-300">Could not load posts from server</p>
+                <p className="text-rose-200/80 mt-0.5">{postsError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={fetchPostsFromApi}
+              disabled={isLoadingPosts}
+              className="px-3.5 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-bold shrink-0 cursor-pointer transition-colors"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Empty State (no mock fallback) */}
+        {!isLoadingPosts && !postsError && apiPosts.length === 0 && (
+          <div className="bg-[#1e1e1e] rounded-3xl border border-neutral-800 p-8 text-center space-y-2">
+            <p className="text-sm font-bold text-white">No posts yet</p>
+            <p className="text-xs text-neutral-400">
+              Publish a post above to verify end-to-end persistence with your backend.
+            </p>
+          </div>
+        )}
+
         {/* Posts Stream */}
         <div className="space-y-6">
-          {feedError && (
-            <div className="flex items-start gap-3 bg-rose-500/10 border border-rose-500/30 rounded-2xl p-4">
-              <Info className="w-4 h-4 mt-0.5 shrink-0 text-rose-300" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-bold text-rose-100">Couldn't load the live feed</p>
-                <p className="text-[12px] text-rose-200/80 mt-0.5 break-words">{feedError}</p>
-              </div>
-              <button
-                type="button"
-                onClick={fetchPostsFromApi}
-                disabled={isLoadingPosts}
-                className="shrink-0 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 text-[11px] font-bold transition disabled:opacity-50"
-              >
-                Retry
-              </button>
-            </div>
-          )}
-
-          {!isLoadingPosts && !feedError && apiPosts.length === 0 && (
-            <div className="bg-[#1e1e1e] rounded-3xl border border-neutral-800 p-10 text-center space-y-2">
-              <p className="text-sm font-bold text-slate-200">No posts yet</p>
-              <p className="text-xs text-slate-500">Be the first to share something with the community.</p>
-            </div>
-          )}
-
           {apiPosts.map((post) => (
             <article
               key={post.id}
@@ -1004,7 +1028,7 @@ export const FeedView: React.FC<FeedViewProps> = ({
           onSelectEvent={onSelectEvent}
           onSelectCategory={onSelectCategory}
           onJoinAsPro={onOpenSignUp || (() => onSelectView('profile'))}
-          onHirePro={() => onSelectView('services')}
+          onHirePro={() => (onPostJob ? onPostJob() : onSelectView('jobs_orders'))}
         />
       </div>
 

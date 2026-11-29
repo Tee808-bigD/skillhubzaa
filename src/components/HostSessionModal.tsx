@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { User, LiveSession } from '../types';
-import { X, Calendar, DollarSign, Clock, Users, BookOpen, Sparkles, CheckCircle2 } from 'lucide-react';
+import { X, Calendar, DollarSign, Clock, Users, BookOpen, Sparkles, CheckCircle2, Mic, Video } from 'lucide-react';
 
 interface HostSessionModalProps {
   currentUser: User;
@@ -16,6 +16,7 @@ export const HostSessionModal: React.FC<HostSessionModalProps> = ({
   onSubmit
 }) => {
   const [isPaid, setIsPaid] = useState<boolean>(initialType === 'paid');
+  const [mediaMode, setMediaMode] = useState<'audio' | 'video'>('video');
   const [title, setTitle] = useState('');
   const [subtitle, setSubtitle] = useState('');
   const [description, setDescription] = useState('');
@@ -26,6 +27,7 @@ export const HostSessionModal: React.FC<HostSessionModalProps> = ({
   const [scheduledTime, setScheduledTime] = useState('18:00');
   const [isLiveNow, setIsLiveNow] = useState(true);
   const [agendaInput, setAgendaInput] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
   const [agendas, setAgendas] = useState<string[]>([
     'Core framework & foundational breakdown',
     'Real-world case study & hands-on walkthrough',
@@ -46,9 +48,10 @@ export const HostSessionModal: React.FC<HostSessionModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      alert('Please provide a session title.');
+      setFormError('Please provide a session title.');
       return;
     }
+    setFormError(null);
 
     const scheduledDateFormatted = scheduledDate
       ? `${scheduledDate} • ${scheduledTime} SAST`
@@ -59,6 +62,7 @@ export const HostSessionModal: React.FC<HostSessionModalProps> = ({
       subtitle: subtitle || description.slice(0, 100),
       description: description || title,
       category,
+      mediaMode,
       agenda: agendas.length > 0 ? agendas : [title],
       hostId: currentUser.id,
       hostName: currentUser.name,
@@ -148,6 +152,43 @@ export const HostSessionModal: React.FC<HostSessionModalProps> = ({
               <span>Paid Masterclass</span>
             </button>
           </div>
+
+          {/* Media Mode Selector (Audio vs Video & Screen Share) */}
+          <div>
+            <label className="block font-bold text-neutral-300 mb-1.5">WebRTC Room Format</label>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setMediaMode('video')}
+                className={`py-2.5 px-3 rounded-xl font-bold border transition flex items-center justify-center gap-2 ${
+                  mediaMode === 'video'
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300'
+                    : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Video className="w-4 h-4" />
+                <span>Video & Screen Share</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaMode('audio')}
+                className={`py-2.5 px-3 rounded-xl font-bold border transition flex items-center justify-center gap-2 ${
+                  mediaMode === 'audio'
+                    ? 'bg-cyan-500/15 border-cyan-500 text-cyan-300'
+                    : 'bg-neutral-900 border-neutral-800 text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Mic className="w-4 h-4" />
+                <span>Audio-Only Stage</span>
+              </button>
+            </div>
+          </div>
+
+          {formError && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 font-semibold">
+              {formError}
+            </div>
+          )}
 
           {/* Pricing settings if Paid */}
           {isPaid && (
